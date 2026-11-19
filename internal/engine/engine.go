@@ -113,13 +113,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	if err := e.validate(); err != nil {
 		return err
 	}
-	close(e.started)
 
 	now := e.clk.Now()
 	c := e.w.Clock()
 	e.mult, e.paused = c.Multiplier, c.Paused
 	e.rebase(now)
 	e.publishSnapshot()
+	close(e.started)
 	e.nextSnap = now.Add(e.opt.SnapshotEvery)
 	if err := e.runScript(); err != nil {
 		return err
@@ -149,6 +149,10 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 }
 
+// Started returns a channel closed once Run has published its initial snapshot; Submit is
+// accepted from then on.
+func (e *Engine) Started() <-chan struct{} { return e.started }
+
 // Submit applies cmd between ticks and returns its result. An accepted command's delta is
 // published before Submit returns. It returns ErrNotRunning when Run is not running, and the
 // ctx error if ctx ends first (the command may still have been applied).
@@ -175,6 +179,9 @@ func (e *Engine) Submit(ctx context.Context, cmd contracts.Command) (world.Resul
 }
 
 func (e *Engine) validate() error {
+	if _, ok := e.clk.(*VirtualClock); ok && !e.opt.Fast {
+		return errors.New("engine: a VirtualClock requires Options.Fast")
+	}
 	start := e.w.Now()
 	if u := e.opt.Until; u != 0 && (!simtime.InJumpRange(u) || u <= start) {
 		return fmt.Errorf("engine: until %s not after start %s", u, start)
@@ -259,14 +266,17 @@ func (e *Engine) runScript() error {
 }
 
 // apply runs a command, publishes its delta and re-bases the tick deadline at now when the
-// multiplier changed or the world resumed.
+// multiplier changed, the world resumed or the command rebuilt the world (jump, reset,
+// set_day_type), so a slow rebuild never shows up as overdue ticks.
 func (e *Engine) apply(cmd contracts.Command) world.Result {
 	res := e.w.Apply(cmd)
 	if res.Delta != nil {
 		e.publishDelta(*res.Delta)
 	}
 	c := e.w.Clock()
-	if c.Multiplier != e.mult || (e.paused && !c.Paused) {
+	rebuilt := res.Ack != nil && (res.Ack.Command == contracts.CommandNameJump ||
+		res.Ack.Command == contracts.CommandNameReset || res.Ack.Command == contracts.CommandNameSetDayType)
+	if rebuilt || c.Multiplier != e.mult || (e.paused && !c.Paused) {
 		e.rebase(e.clk.Now())
 	}
 	e.mult, e.paused = c.Multiplier, c.Paused
