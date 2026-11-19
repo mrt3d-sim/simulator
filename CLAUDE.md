@@ -49,7 +49,7 @@ output (NFR-06).
 
 - No credentials in any file, prompt, commit or log; config via environment variable names only.
 - No internal MRT hosts or DBs; reference data only from public https://www.jakartamrt.co.id.
-- Every UI-facing string carries the disclaimer; this repo has no UI, but docs and logs banners keep it.
+- Disclaimer on every UI; this repo has no UI, so README and SETUP carry it.
 - Go lives only here and in `api`; never Go in frontend repos. One framework: none (stdlib).
 - All randomness derives from the logged seed (SIM-23).
 - Conventional Commits, one logical change per commit, no `Co-Authored-By`.
@@ -90,7 +90,7 @@ Phase 1 unless noted. Full text in [PRD](../platform/docs/PRD.md).
 - SIM-28 train identity across stations (Phase 2)
 - SIM-29 line mode, 13 stations (Phase 3)
 
-NFRs: NFR-04 mid-run join, NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-08 control
+NFRs: NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-07 incident propagation, NFR-08 control
 responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 private
 only, NFR-15 contract-first, NFR-16 one framework, Go only in simulator and api, NFR-17 standalone
 repo with README, NFR-18 CI lint, tests and check-secrets.
