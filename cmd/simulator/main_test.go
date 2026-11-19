@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrt3d-sim/simulator/internal/schema"
+	"github.com/mrt3d-sim/simulator/internal/testenv"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func runArgs(t *testing.T, e map[string]string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := run(context.Background(), args, env(e), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestSIM23_SeedLogged(t *testing.T) {
+	base := []string{"--stdout", "--fast", "--start", "07:00:00", "--until", "07:00:10"}
+	code, _, stderr := runArgs(t, map[string]string{"SIM_SEED": "7"}, base...)
+	if code != 0 || !strings.Contains(stderr, `"seed":7`) || !strings.Contains(stderr, `"msg":"start"`) {
+		t.Fatalf("env seed: code %d stderr %s", code, stderr)
+	}
+	code, _, stderr = runArgs(t, map[string]string{"SIM_SEED": "7"}, append([]string{"--seed", "9"}, base...)...)
+	if code != 0 || !strings.Contains(stderr, `"seed":9`) || strings.Contains(stderr, `"seed":7`) {
+		t.Fatalf("flag seed: code %d stderr %s", code, stderr)
+	}
+	for _, want := range []string{`"day_type":"weekday"`, `"start":"07:00:00"`, `"multiplier":1`, `"mode":"stdout"`} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("start line missing %s: %s", want, stderr)
+		}
+	}
+}
+
+func validateLines(t *testing.T, data string) (deltas, snaps int, first string) {
+	t.Helper()
+	v, err := schema.Load(testenv.ContractsDir(t))
+	if err != nil {
+		t.Fatalf("schema.Load: %v", err)
+	}
+	sc := bufio.NewScanner(strings.NewReader(data))
+	sc.Buffer(nil, 1<<24)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if first == "" {
+			first = string(line)
+		}
+		if err := v.Event(line); err != nil {
+			t.Fatalf("event invalid: %v: %s", err, line)
+		}
+		switch {
+		case bytes.Contains(line, []byte(`"type":"delta"`)):
+			deltas++
+		case bytes.Contains(line, []byte(`"type":"snapshot"`)):
+			snaps++
+		}
+	}
+	return deltas, snaps, first
+}
+
+func TestSIM24_StdoutNoBroker(t *testing.T) {
+	code, stdout, stderr := runArgs(t, nil, "--stdout", "--fast", "--start", "07:00:00", "--until", "07:00:10")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	d, s, _ := validateLines(t, stdout)
+	if d != 10 || s < 2 {
+		t.Fatalf("deltas %d snapshots %d, want 10 and >= 2", d, s)
+	}
+}
+
+func TestSIM25_RecordFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.ndjson")
+	code, stdout, stderr := runArgs(t, nil, "--record", path, "--fast", "--start", "07:00:00", "--until", "07:00:10")
+	if code != 0 || stdout != "" {
+		t.Fatalf("exit %d stdout %q: %s", code, stdout, stderr)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, first := validateLines(t, string(b))
+	if d != 10 || !strings.Contains(first, `"type":"snapshot"`) {
+		t.Fatalf("deltas %d first %.60s", d, first)
+	}
+}
+
+func TestBadFlags(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "s.json")
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"multiplier", nil, []string{"--stdout", "--multiplier", "61"}, "multiplier"},
+		{"multiplier zero", nil, []string{"--stdout", "--multiplier", "0"}, "multiplier"},
+		{"start", nil, []string{"--stdout", "--start", "04:00:00"}, "start"},
+		{"day-type", nil, []string{"--stdout", "--day-type", "sunday"}, "day-type"},
+		{"seed negative", nil, []string{"--stdout", "--seed", "-1"}, "seed"},
+		{"env multiplier", map[string]string{"SIM_MULTIPLIER": "abc"}, []string{"--stdout"}, "multiplier"},
+		{"until without fast", nil, []string{"--stdout", "--until", "08:00:00"}, "until"},
+		{"script without fast", nil, []string{"--stdout", "--script", script}, "script"},
+		{"fast without sink", nil, []string{"--fast"}, "fast"},
+		{"stdout and record", nil, []string{"--stdout", "--record", "x"}, "record"},
+		{"until bad", nil, []string{"--stdout", "--fast", "--until", "25:00:00"}, "until"},
+		{"unknown flag", nil, []string{"--nope"}, "nope"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runArgs(t, tc.env, tc.args...)
+			if code != 2 || !strings.Contains(stderr, tc.want) || stdout != "" {
+				t.Fatalf("code %d stdout %q stderr %q, want exit 2 naming %q", code, stdout, stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestAMQPModeNotImplemented(t *testing.T) {
+	code, _, stderr := runArgs(t, nil)
+	if code != 2 || !strings.Contains(stderr, "AMQP_URL is not set") {
+		t.Fatalf("code %d stderr %s", code, stderr)
+	}
+	secret := "amqp://user:s3cret@host/"
+	code, _, stderr = runArgs(t, map[string]string{"AMQP_URL": secret})
+	if code != 2 || !strings.Contains(stderr, "not implemented") || strings.Contains(stderr, "s3cret") {
+		t.Fatalf("code %d stderr %s", code, stderr)
+	}
+}
+
+func TestStdoutStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out, errb bytes.Buffer
+	code := run(ctx, []string{"--stdout"}, env(nil), &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), `"type":"snapshot"`) {
+		t.Fatalf("no initial snapshot flushed: %q", out.String())
+	}
+}
