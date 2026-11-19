@@ -89,6 +89,9 @@ func TestSIM25_RecordFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("record file mode %v (err %v), want 0644", st.Mode().Perm(), err)
+	}
 	d, _, first := validateLines(t, string(b))
 	if d != 10 || !strings.Contains(first, `"type":"snapshot"`) {
 		t.Fatalf("deltas %d first %.60s", d, first)
@@ -230,5 +233,13 @@ func TestEnvErrorNamesVariable(t *testing.T) {
 	_, _, stderr := runArgs(t, map[string]string{"SIM_SEED": "1"}, "--stdout", "--seed", "x")
 	if strings.Contains(stderr, "SIM_SEED") {
 		t.Fatalf("flag-sourced error names env: %s", stderr)
+	}
+}
+
+func TestRecordMissingDirNamesTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nodir", "x.ndjson")
+	code, _, stderr := runArgs(t, nil, "--record", path, "--fast")
+	if code != 1 || !strings.Contains(stderr, path) {
+		t.Fatalf("code %d stderr %q, want exit 1 naming %s", code, stderr, path)
 	}
 }
