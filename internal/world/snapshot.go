@@ -15,7 +15,7 @@ func (w *World) Snapshot() contracts.Snapshot {
 		Seq:              w.seq,
 		StationId:        StationID,
 		SimTime:          s.time.String(),
-		Clock:            s.clock,
+		Clock:            w.clock,
 		Trains:           trains,
 		Platforms:        append([]contracts.Platform{}, s.platforms...),
 		Facilities:       append([]contracts.FacilityState{}, s.facilities...),

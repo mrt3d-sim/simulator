@@ -50,14 +50,21 @@ func (w *World) expectedDeparture(r *run) simtime.T {
 	return d
 }
 
-// setDelay sets the incident delay on departure idx; it has no effect once the train departed.
+// setDelay sets the incident delay on departure idx at the current time. Once the doors are
+// closing (doors_closed or later) the departure is frozen; otherwise D never falls before
+// now + DoorsCloseLeadS + 1, so the train still passes doors_closed and departs on a later tick.
 func (w *World) setDelay(idx, delayS int) {
 	r := &w.runs[idx]
-	if r.departed {
+	now := w.cur.time
+	lead := simtime.T(w.p.A.DoorsCloseLeadS.Value)
+	if r.departed || (r.entered && now >= r.depart-lead) {
 		return
 	}
 	r.delayS = delayS
 	r.depart = w.expectedDeparture(r)
+	if r.entered {
+		r.depart = max(r.depart, now+lead+1)
+	}
 }
 
 // trackFree reports whether every earlier run on run i's track has been removed, so run i may

@@ -39,23 +39,23 @@ func nonEmpty[T any](s []T) *[]T {
 	return &c
 }
 
-// diffTrains merges two index-sorted slices.
+// diffTrains matches trains by id (the contract upsert key), so a rebuild that puts a different
+// train at the same departure index still removes the old trainset.
 func diffTrains(prev, next []liveTrain) (up []contracts.Train, removed []contracts.TrainId) {
-	i, j := 0, 0
-	for i < len(prev) || j < len(next) {
-		switch {
-		case j == len(next) || (i < len(prev) && prev[i].idx < next[j].idx):
-			removed = append(removed, prev[i].t.Id)
-			i++
-		case i == len(prev) || next[j].idx < prev[i].idx:
-			up = append(up, next[j].t)
-			j++
-		default:
-			if prev[i].t != next[j].t {
-				up = append(up, next[j].t)
-			}
-			i++
-			j++
+	old := make(map[contracts.TrainId]contracts.Train, len(prev))
+	for _, lt := range prev {
+		old[lt.t.Id] = lt.t
+	}
+	cur := make(map[contracts.TrainId]bool, len(next))
+	for _, lt := range next {
+		cur[lt.t.Id] = true
+		if o, ok := old[lt.t.Id]; !ok || o != lt.t {
+			up = append(up, lt.t)
+		}
+	}
+	for _, lt := range prev {
+		if !cur[lt.t.Id] {
+			removed = append(removed, lt.t.Id)
 		}
 	}
 	return up, removed
