@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,9 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mrt3d-sim/simulator/internal/amqpio"
 	"github.com/mrt3d-sim/simulator/internal/config"
 	"github.com/mrt3d-sim/simulator/internal/contracts"
 	"github.com/mrt3d-sim/simulator/internal/engine"
+	"github.com/mrt3d-sim/simulator/internal/health"
 	"github.com/mrt3d-sim/simulator/internal/ndjson"
 	"github.com/mrt3d-sim/simulator/internal/seed"
 	"github.com/mrt3d-sim/simulator/internal/simtime"
@@ -175,12 +179,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return exitUsage
 	}
 	if o.mode() == "amqp" {
-		if getenv("AMQP_URL") == "" {
+		amqpURL := getenv("AMQP_URL")
+		if amqpURL == "" {
 			fmt.Fprintln(stderr, "simulator: AMQP_URL is not set")
-		} else {
-			fmt.Fprintln(stderr, "simulator: AMQP mode not implemented yet")
+			return exitUsage
 		}
-		return exitUsage
+		return runAMQP(ctx, o, amqpURL, getenv, log)
 	}
 
 	var script []engine.ScriptEntry
@@ -237,6 +241,75 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return exitFailure
 	}
 	return exitSuccess
+}
+
+// runAMQP publishes events to the events exchange and answers the command queue until ctx ends.
+// amqpURL is never logged: it may carry userinfo.
+func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string) string, log *slog.Logger) int {
+	exchange := envOr(getenv, "EVENTS_EXCHANGE", "mrt3d.events")
+	queue := envOr(getenv, "COMMAND_QUEUE", "mrt3d.commands")
+	healthAddr := envOr(getenv, "HEALTH_ADDR", ":8081")
+
+	w, err := buildWorld(o)
+	if err != nil {
+		log.Error("startup failed", "err", err)
+		return exitFailure
+	}
+	ln, err := net.Listen("tcp", healthAddr)
+	if err != nil {
+		log.Error("health listen failed", "addr", healthAddr, "err", err)
+		return exitFailure
+	}
+	srv := &http.Server{Handler: health.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- srv.Serve(ln) }()
+
+	log.Info("start", "seed", o.seed, "day_type", string(o.dayType), "start", o.start.String(),
+		"multiplier", o.multiplier, "mode", o.mode(), "exchange", exchange, "queue", queue,
+		"health_addr", ln.Addr().String())
+	conn := amqpio.NewConn(amqpURL, log)
+	eng := engine.New(w, engine.RealClock{}, quietSink{amqpio.NewPublisher(conn, exchange)},
+		engine.Options{Logger: log})
+
+	runCtx, cancel := context.WithCancel(ctx)
+	consumeDone := make(chan error, 1)
+	go func() {
+		select {
+		case <-eng.Started():
+			consumeDone <- amqpio.Consume(runCtx, conn, queue, eng.Submit)
+		case <-runCtx.Done():
+			consumeDone <- nil
+		}
+	}()
+	runErr := eng.Run(runCtx)
+	cancel()
+	if err := <-consumeDone; err != nil && !errors.Is(err, engine.ErrNotRunning) {
+		runErr = errors.Join(runErr, err)
+	}
+	conn.Close()
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer shutCancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
+		runErr = errors.Join(runErr, fmt.Errorf("health server shutdown: %w", err))
+	}
+	if err := <-srvDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		runErr = errors.Join(runErr, fmt.Errorf("health server: %w", err))
+	}
+	if runErr != nil {
+		log.Error("run failed", "err", runErr)
+		return exitFailure
+	}
+	return exitSuccess
+}
+
+// quietSink hides ErrDisconnected from the engine: the publisher already logs each outage once.
+type quietSink struct{ p *amqpio.Publisher }
+
+func (s quietSink) Publish(kind string, body []byte) error {
+	if err := s.p.Publish(kind, body); err != nil && !errors.Is(err, amqpio.ErrDisconnected) {
+		return err
+	}
+	return nil
 }
 
 // recordFile is the --record output: written to a temp file next to the target and renamed into

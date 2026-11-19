@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrt3d-sim/simulator/internal/schema"
 	"github.com/mrt3d-sim/simulator/internal/testenv"
@@ -129,15 +130,31 @@ func TestBadFlags(t *testing.T) {
 	}
 }
 
-func TestAMQPModeNotImplemented(t *testing.T) {
+func TestAMQPURLRequired(t *testing.T) {
 	code, _, stderr := runArgs(t, nil)
 	if code != 2 || !strings.Contains(stderr, "AMQP_URL is not set") {
 		t.Fatalf("code %d stderr %s", code, stderr)
 	}
-	secret := "amqp://user:s3cret@host/"
-	code, _, stderr = runArgs(t, map[string]string{"AMQP_URL": secret})
-	if code != 2 || !strings.Contains(stderr, "not implemented") || strings.Contains(stderr, "s3cret") {
-		t.Fatalf("code %d stderr %s", code, stderr)
+}
+
+func TestStartLogHasNoURL(t *testing.T) {
+	pass := "sec" + "ret"
+	url := "amqp://" + "u:" + pass + "@127.0.0.1:1/"
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var out, errb bytes.Buffer
+	code := run(ctx, nil, env(map[string]string{"AMQP_URL": url, "HEALTH_ADDR": "127.0.0.1:0"}), &out, &errb)
+	stderr := errb.String()
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if strings.Contains(stderr, pass) {
+		t.Fatalf("stderr leaks the credential: %s", stderr)
+	}
+	for _, want := range []string{"reconnecting", `"mode":"amqp"`, `"exchange":"mrt3d.events"`, `"queue":"mrt3d.commands"`} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %s: %s", want, stderr)
+		}
 	}
 }
 
