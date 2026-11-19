@@ -265,7 +265,7 @@ type atomicRecord struct {
 func createRecord(path string) (recordFile, error) {
 	f, err := createTemp(filepath.Dir(path))
 	if err != nil {
-		return nil, fmt.Errorf("create temp file: %w", err)
+		return nil, fmt.Errorf("create temp file for %s: %w", path, err)
 	}
 	return &atomicRecord{f: f, path: path}, nil
 }
@@ -279,11 +279,15 @@ func (r *atomicRecord) Commit() error {
 	}
 	if err != nil {
 		_ = os.Remove(r.f.Name())
-		return fmt.Errorf("finish --record file: %w", err)
+		return fmt.Errorf("finish --record file %s: %w", r.path, err)
+	}
+	if err := os.Chmod(r.f.Name(), 0o644); err != nil {
+		_ = os.Remove(r.f.Name())
+		return fmt.Errorf("chmod --record file %s: %w", r.path, err)
 	}
 	if err := os.Rename(r.f.Name(), r.path); err != nil {
 		_ = os.Remove(r.f.Name())
-		return fmt.Errorf("move --record file into place: %w", err)
+		return fmt.Errorf("move --record file into place at %s: %w", r.path, err)
 	}
 	return nil
 }
