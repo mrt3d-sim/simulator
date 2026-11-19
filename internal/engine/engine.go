@@ -1,0 +1,296 @@
+// Package engine drives a world on a wall clock: tick rate from the multiplier, pause, snapshot
+// cadence, commands between ticks and authored command scripts. Only the Run goroutine touches
+// the world.
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/mrt3d-sim/simulator/internal/contracts"
+	"github.com/mrt3d-sim/simulator/internal/simtime"
+	"github.com/mrt3d-sim/simulator/internal/world"
+)
+
+// DefaultSnapshotEvery is the snapshot cadence when Options.SnapshotEvery is zero (SIM-21).
+const DefaultSnapshotEvery = 5 * time.Second
+
+// maxCatchUp is the most overdue ticks run back to back on one wake-up. A loop further behind
+// (slow sink, stalled process) drops the backlog and re-bases the tick deadline at now, so a
+// stall never turns into a burst of simulated time.
+const maxCatchUp = 5
+
+// Event kinds passed to Sink.Publish.
+const (
+	KindSnapshot = "snapshot"
+	KindDelta    = "delta"
+)
+
+// ErrNotRunning is returned by Submit when Run has not started or has returned.
+var ErrNotRunning = errors.New("engine: not running")
+
+// Sink receives every event as JSON. Publish errors are logged and never stop the loop.
+type Sink interface {
+	Publish(kind string, body []byte) error
+}
+
+// Options configures an engine.
+type Options struct {
+	// SnapshotEvery is the snapshot cadence on the engine clock, also while paused; 0 means
+	// DefaultSnapshotEvery.
+	SnapshotEvery time.Duration
+	// Until stops Run after the tick whose sim_time reaches it (that delta, then a final
+	// snapshot); 0 means no limit.
+	Until simtime.T
+	// Script entries are applied in order when the simulated time reaches At.
+	Script []ScriptEntry
+	// Fast makes Run return once the world is paused (end of day), after a final snapshot.
+	Fast bool
+	// Logger receives sink errors and catch-up drops; nil discards.
+	Logger *slog.Logger
+}
+
+// Engine runs one world. Create with New, start with Run, send commands with Submit.
+type Engine struct {
+	w    *world.World
+	clk  Clock
+	sink Sink
+	opt  Options
+	log  *slog.Logger
+
+	reqs    chan request
+	ran     atomic.Bool
+	started chan struct{}
+	done    chan struct{}
+
+	// Run goroutine state.
+	mult     int
+	paused   bool
+	tickBase time.Time
+	tickN    int64
+	nextSnap time.Time
+	script   int
+	timer    <-chan time.Time
+	armedAt  time.Time
+}
+
+type request struct {
+	cmd   contracts.Command
+	reply chan world.Result
+}
+
+// New returns an engine for w. The world must not be used by anyone else once Run starts.
+func New(w *world.World, clk Clock, sink Sink, opt Options) *Engine {
+	if opt.SnapshotEvery <= 0 {
+		opt.SnapshotEvery = DefaultSnapshotEvery
+	}
+	log := opt.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Engine{
+		w: w, clk: clk, sink: sink, opt: opt, log: log,
+		reqs:    make(chan request),
+		started: make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+}
+
+// Run publishes the initial snapshot and drives the world until Until, until the world pauses in
+// Fast mode, or until ctx is cancelled. Cancellation is a clean shutdown and returns nil. It
+// returns an error for an invalid Until or script, or when a script command is rejected.
+// Run may be called once.
+func (e *Engine) Run(ctx context.Context) error {
+	if !e.ran.CompareAndSwap(false, true) {
+		return errors.New("engine: Run called twice")
+	}
+	defer close(e.done)
+	if err := e.validate(); err != nil {
+		return err
+	}
+	close(e.started)
+
+	now := e.clk.Now()
+	c := e.w.Clock()
+	e.mult, e.paused = c.Multiplier, c.Paused
+	e.rebase(now)
+	e.publishSnapshot()
+	e.nextSnap = now.Add(e.opt.SnapshotEvery)
+	if err := e.runScript(); err != nil {
+		return err
+	}
+
+	for {
+		e.arm()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-e.timer:
+			e.timer = nil
+			stop, err := e.wake()
+			if stop || err != nil {
+				return err
+			}
+		case req := <-e.reqs:
+			res := e.apply(req.cmd)
+			if e.opt.Fast && e.paused {
+				e.publishSnapshot()
+				req.reply <- res
+				return nil
+			}
+			e.arm()
+			req.reply <- res
+		}
+	}
+}
+
+// Submit applies cmd between ticks and returns its result. An accepted command's delta is
+// published before Submit returns. It returns ErrNotRunning when Run is not running, and the
+// ctx error if ctx ends first (the command may still have been applied).
+func (e *Engine) Submit(ctx context.Context, cmd contracts.Command) (world.Result, error) {
+	select {
+	case <-e.started:
+	default:
+		return world.Result{}, ErrNotRunning
+	}
+	req := request{cmd: cmd, reply: make(chan world.Result, 1)}
+	select {
+	case e.reqs <- req:
+	case <-e.done:
+		return world.Result{}, ErrNotRunning
+	case <-ctx.Done():
+		return world.Result{}, fmt.Errorf("engine: submit: %w", ctx.Err())
+	}
+	select {
+	case r := <-req.reply:
+		return r, nil
+	case <-ctx.Done():
+		return world.Result{}, fmt.Errorf("engine: waiting for reply: %w", ctx.Err())
+	}
+}
+
+func (e *Engine) validate() error {
+	start := e.w.Now()
+	if u := e.opt.Until; u != 0 && (!simtime.InJumpRange(u) || u <= start) {
+		return fmt.Errorf("engine: until %s not after start %s", u, start)
+	}
+	for i, s := range e.opt.Script {
+		if s.At < start {
+			return fmt.Errorf("engine: script entry %d at %s is before start %s", i, s.At, start)
+		}
+		if i > 0 && s.At < e.opt.Script[i-1].At {
+			return fmt.Errorf("engine: script entry %d at %s is out of order", i, s.At)
+		}
+	}
+	return nil
+}
+
+func (e *Engine) nextTick() time.Time {
+	return e.tickBase.Add(time.Duration(e.tickN+1) * time.Second / time.Duration(e.mult))
+}
+
+func (e *Engine) rebase(now time.Time) {
+	e.tickBase, e.tickN = now, 0
+}
+
+// arm makes e.timer fire at the earliest pending deadline, keeping the current timer when that
+// deadline has not changed.
+func (e *Engine) arm() {
+	wake := e.nextSnap
+	if !e.paused {
+		if t := e.nextTick(); t.Before(wake) {
+			wake = t
+		}
+	}
+	if e.timer != nil && wake.Equal(e.armedAt) {
+		return
+	}
+	e.timer = e.clk.After(wake.Sub(e.clk.Now()))
+	e.armedAt = wake
+}
+
+// wake runs every due tick (then the script entries it reaches), then a due snapshot. It reports
+// stop when Run should return.
+func (e *Engine) wake() (bool, error) {
+	now := e.clk.Now()
+	for n := 0; !e.paused && !e.nextTick().After(now); n++ {
+		if n == maxCatchUp {
+			e.log.Warn("engine behind wall clock, dropping backlog", "sim_time", e.w.Now().String())
+			e.rebase(now)
+			break
+		}
+		e.tickN++
+		e.publishDelta(e.w.Step())
+		e.paused = e.w.Clock().Paused
+		if err := e.runScript(); err != nil {
+			return true, err
+		}
+		if (e.opt.Until != 0 && e.w.Now() >= e.opt.Until) || (e.opt.Fast && e.paused) {
+			e.publishSnapshot()
+			return true, nil
+		}
+	}
+	if !e.nextSnap.After(now) {
+		e.publishSnapshot()
+		e.nextSnap = e.nextSnap.Add(e.opt.SnapshotEvery)
+		if !e.nextSnap.After(now) {
+			e.nextSnap = now.Add(e.opt.SnapshotEvery)
+		}
+	}
+	return false, nil
+}
+
+// runScript applies every script entry due at the current simulated time. A rejected entry is an
+// authoring bug and stops the run.
+func (e *Engine) runScript() error {
+	for ; e.script < len(e.opt.Script) && e.opt.Script[e.script].At <= e.w.Now(); e.script++ {
+		s := e.opt.Script[e.script]
+		if r := e.apply(s.Command); r.Reject != nil {
+			return fmt.Errorf("engine: script entry %d at %s: %s rejected: %s",
+				e.script, s.At, r.Reject.Command, r.Reject.Reason)
+		}
+	}
+	return nil
+}
+
+// apply runs a command, publishes its delta and re-bases the tick deadline at now when the
+// multiplier changed or the world resumed.
+func (e *Engine) apply(cmd contracts.Command) world.Result {
+	res := e.w.Apply(cmd)
+	if res.Delta != nil {
+		e.publishDelta(*res.Delta)
+	}
+	c := e.w.Clock()
+	if c.Multiplier != e.mult || (e.paused && !c.Paused) {
+		e.rebase(e.clk.Now())
+	}
+	e.mult, e.paused = c.Multiplier, c.Paused
+	return res
+}
+
+func (e *Engine) publishSnapshot() {
+	s := e.w.Snapshot()
+	s.EmittedAt = e.clk.Now().UTC()
+	e.publish(KindSnapshot, s)
+}
+
+func (e *Engine) publishDelta(d contracts.Delta) {
+	d.EmittedAt = e.clk.Now().UTC()
+	e.publish(KindDelta, d)
+}
+
+func (e *Engine) publish(kind string, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		e.log.Error("marshal event", "kind", kind, "err", err)
+		return
+	}
+	if err := e.sink.Publish(kind, b); err != nil {
+		e.log.Warn("publish event", "kind", kind, "err", err)
+	}
+}
