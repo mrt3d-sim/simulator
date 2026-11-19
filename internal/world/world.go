@@ -51,6 +51,9 @@ type World struct {
 	egress   [tracks][]cohort
 	totals   totals
 	alertSeq int // alert id counter for the process life; survives rebuild like seq
+	incSeq   int // incident id counter for the process life; only accepted injects advance it
+
+	delayRun map[string]int // active train_delay incident id -> run index
 }
 
 // state is the rendered, contract-level view at one simulated second. Slices are never
@@ -110,6 +113,7 @@ func (w *World) rebuild(target simtime.T) {
 	w.waiting = [tracks]int{}
 	w.egress = [tracks][]cohort{}
 	w.totals = totals{}
+	w.delayRun = map[string]int{}
 
 	fs := make([]contracts.FacilityState, len(w.p.Facilities))
 	for i, f := range w.p.Facilities {
@@ -138,14 +142,15 @@ func (w *World) advance(t simtime.T) {
 func (w *World) render(t simtime.T, deps []contracts.Departure) state {
 	prev := w.cur
 	platforms := w.renderPlatforms()
+	alerts, incidents := w.endDepartedDelays(prev.alerts, prev.incidents)
 	next := state{
 		time:       t,
 		clock:      w.clock,
 		trains:     w.renderTrains(t),
 		platforms:  platforms,
 		facilities: prev.facilities,
-		alerts:     w.crowdAlerts(prev.alerts, platforms, t),
-		incidents:  prev.incidents,
+		alerts:     w.crowdAlerts(alerts, platforms, t),
+		incidents:  incidents,
 		recent:     prev.recent,
 		departures: deps,
 	}
@@ -178,9 +183,28 @@ func (w *World) Step() contracts.Delta {
 
 // commandDelta re-renders the current second after a command changed the world and returns
 // its delta: next seq, same sim_time, always carrying clock.
-func (w *World) commandDelta() contracts.Delta {
+func (w *World) commandDelta() contracts.Delta { return w.editDelta(nil) }
+
+// editDelta applies edit to a copy of the current state (edit must replace, never mutate, the
+// slices it changes), re-renders the current second and returns the command delta.
+func (w *World) editDelta(edit func(*state)) contracts.Delta {
 	prev := w.cur
+	if edit != nil {
+		edit(&w.cur)
+	}
 	w.cur = w.render(prev.time, nil)
+	return w.emitCommandDelta(prev)
+}
+
+// rebuildDelta rebuilds the world at target for the current clock and returns the delta from
+// the state before; everything that ended (trains, alerts, incidents) is in it.
+func (w *World) rebuildDelta(target simtime.T) contracts.Delta {
+	prev := w.cur
+	w.rebuild(target)
+	return w.emitCommandDelta(prev)
+}
+
+func (w *World) emitCommandDelta(prev state) contracts.Delta {
 	w.seq++
 	d := diff(prev, w.cur, w.seq)
 	c := w.clock
