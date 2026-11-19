@@ -4,9 +4,34 @@ on:
     branches: [main]
   pull_request:
 jobs:
-  lint:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Lint placeholder
-        run: echo "lint placeholder - go vet, gofmt, go test and check-secrets arrive in Phase 1"
+        with:
+          path: simulator
+      - uses: actions/checkout@v4
+        with:
+          repository: mrt3d-sim/platform
+          path: platform
+          token: ${{ secrets.PLATFORM_READ_TOKEN }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: simulator/go.mod
+      - name: gofmt
+        working-directory: simulator
+        run: test -z "$(gofmt -l .)"
+      - name: vet
+        working-directory: simulator
+        run: go vet ./...
+      - name: contract drift
+        working-directory: simulator
+        run: bash scripts/check-contracts-drift.sh
+      - name: test
+        working-directory: simulator
+        env:
+          SIM_REQUIRE_PLATFORM: "1"
+        run: go test ./...
+      - name: check-secrets
+        working-directory: simulator
+        run: bash ../platform/scripts/check-secrets.sh .
