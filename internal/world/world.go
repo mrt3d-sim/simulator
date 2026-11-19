@@ -1,0 +1,187 @@
+// Package world is the pure, deterministic simulation core of one terminus station.
+package world
+
+import (
+	"fmt"
+	"math/rand/v2"
+
+	"github.com/mrt3d-sim/simulator/internal/config"
+	"github.com/mrt3d-sim/simulator/internal/contracts"
+	"github.com/mrt3d-sim/simulator/internal/seed"
+	"github.com/mrt3d-sim/simulator/internal/simtime"
+	"github.com/mrt3d-sim/simulator/internal/timetable"
+)
+
+// StationID is the Phase 1 station code.
+const StationID = "BHI"
+
+const (
+	rngStream     = 0x4d5254
+	recentMax     = 10
+	minMultiplier = 1
+	maxMultiplier = 60
+)
+
+// Params configures a world.
+type Params struct {
+	Seed       int64
+	DayType    contracts.DayType
+	Start      simtime.T
+	Multiplier int
+	A          config.Assumptions
+	Timetables map[contracts.DayType][]simtime.T
+	Facilities []seed.Facility
+}
+
+// World owns the live simulated state. It is not safe for concurrent use.
+type World struct {
+	p     Params
+	clock contracts.Clock
+	seq   int64
+	rng   *rand.Rand
+
+	runs []run
+	lo   int // first run not yet removed
+	hi   int // first run not yet appeared
+
+	cur state
+}
+
+// state is the rendered, contract-level view at one simulated second. Slices are never
+// mutated after rendering; a new state gets new slices where anything changed.
+type state struct {
+	time       simtime.T
+	clock      contracts.Clock
+	trains     []liveTrain
+	platforms  []contracts.Platform
+	facilities []contracts.FacilityState
+	alerts     []contracts.Alert
+	incidents  []contracts.Incident
+	recent     []contracts.Departure
+	departures []contracts.Departure // departures that happened on this tick
+}
+
+type liveTrain struct {
+	idx int
+	t   contracts.Train
+}
+
+// New validates p and returns a world at p.Start with seq 0.
+func New(p Params) (*World, error) {
+	if !simtime.InJumpRange(p.Start) {
+		return nil, fmt.Errorf("world: start %s outside %s-%s", p.Start, simtime.DayStart, simtime.DayEnd)
+	}
+	if p.Multiplier < minMultiplier || p.Multiplier > maxMultiplier {
+		return nil, fmt.Errorf("world: multiplier %d outside %d-%d", p.Multiplier, minMultiplier, maxMultiplier)
+	}
+	if p.Seed < 0 {
+		return nil, fmt.Errorf("world: seed %d is negative", p.Seed)
+	}
+	if !p.DayType.Valid() {
+		return nil, fmt.Errorf("world: unknown day type %q", p.DayType)
+	}
+	if len(p.Timetables[p.DayType]) == 0 {
+		return nil, fmt.Errorf("world: no timetable for %s", p.DayType)
+	}
+	w := &World{
+		p:     p,
+		clock: contracts.Clock{DayType: p.DayType, Multiplier: p.Multiplier, Seed: p.Seed},
+	}
+	w.rebuild(p.Start)
+	return w, nil
+}
+
+// rebuild creates a fresh state for the current clock at DayStart and steps silently to target.
+// seq is untouched.
+func (w *World) rebuild(target simtime.T) {
+	w.rng = rand.New(rand.NewPCG(uint64(w.clock.Seed), rngStream))
+	sched := timetable.Build(w.p.Timetables[w.clock.DayType], w.p.A, w.rng)
+	w.runs = make([]run, len(sched))
+	for i, d := range sched {
+		w.runs[i] = run{dep: d}
+	}
+	w.lo, w.hi = 0, 0
+
+	fs := make([]contracts.FacilityState, len(w.p.Facilities))
+	for i, f := range w.p.Facilities {
+		fs[i] = contracts.FacilityState{Id: f.ID, Status: contracts.InService}
+	}
+	w.cur = state{
+		facilities: fs,
+		alerts:     []contracts.Alert{},
+		incidents:  []contracts.Incident{},
+		recent:     []contracts.Departure{},
+	}
+	w.advance(simtime.DayStart)
+	for w.cur.time < target {
+		w.advance(w.cur.time + 1)
+	}
+}
+
+// advance moves the simulation to t and renders the new current state.
+func (w *World) advance(t simtime.T) {
+	deps := w.advanceTrains(t)
+	w.cur = w.render(t, deps)
+}
+
+func (w *World) render(t simtime.T, deps []contracts.Departure) state {
+	prev := w.cur
+	next := state{
+		time:       t,
+		clock:      w.clock,
+		trains:     w.renderTrains(t),
+		platforms:  w.renderPlatforms(),
+		facilities: prev.facilities,
+		alerts:     prev.alerts,
+		incidents:  prev.incidents,
+		recent:     prev.recent,
+		departures: deps,
+	}
+	if len(deps) > 0 {
+		r := make([]contracts.Departure, 0, len(prev.recent)+len(deps))
+		r = append(r, prev.recent...)
+		r = append(r, deps...)
+		if len(r) > recentMax {
+			r = r[len(r)-recentMax:]
+		}
+		next.recent = r
+	}
+	return next
+}
+
+// Step advances one simulated second and returns the delta. At 23:59:59 it does not advance;
+// it auto-pauses instead.
+func (w *World) Step() contracts.Delta {
+	prev := w.cur
+	if prev.time >= simtime.DayEnd {
+		w.clock.Paused = true
+		w.cur = w.render(prev.time, nil)
+	} else {
+		w.advance(prev.time + 1)
+	}
+	w.seq++
+	return diff(prev, w.cur, w.seq)
+}
+
+// Now is the current simulated time.
+func (w *World) Now() simtime.T { return w.cur.time }
+
+// Clock is the current clock settings.
+func (w *World) Clock() contracts.Clock { return w.clock }
+
+// Seq is the seq of the last emitted delta (0 before the first).
+func (w *World) Seq() int64 { return w.seq }
+
+func (w *World) renderPlatforms() []contracts.Platform {
+	next := w.nextDepartures()
+	out := make([]contracts.Platform, 0, len(next))
+	for i, d := range next {
+		p := contracts.Platform{Track: i + 1, CrowdLevel: contracts.Normal}
+		if d >= 0 {
+			s := d.String()
+			p.NextDeparture = &s
+		}
+		out = append(out, p)
+	}
+	return out
+}
