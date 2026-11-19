@@ -1,0 +1,17 @@
+# Go
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+vendor/
+# Env and secrets
+.env
+.env.*
+!.env.example
+# Recorded runs
+*.ndjson
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
