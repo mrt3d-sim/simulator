@@ -317,3 +317,91 @@ func TestTrackGateHoldsFollowingTrain(t *testing.T) {
 		last[d.Track] = d.Scheduled
 	}
 }
+
+// delayScenario steps until cond holds for run i, applies setDelay(i, delayS) as a command
+// delta, then steps until run i is removed. It returns every delta.
+func delayScenario(t *testing.T, w *World, i, delayS int, cond func(contracts.Train) bool) []contracts.Delta {
+	t.Helper()
+	var out []contracts.Delta
+	applied := false
+	for !w.runs[i].removed {
+		if w.Now() >= simtime.DayEnd {
+			t.Fatal("day ended before scenario finished")
+		}
+		out = append(out, w.Step())
+		if applied {
+			continue
+		}
+		for _, lt := range w.cur.trains {
+			if lt.idx == i && cond(lt.t) {
+				w.setDelay(i, delayS)
+				out = append(out, w.commandDelta())
+				applied = true
+			}
+		}
+	}
+	if !applied {
+		t.Fatal("condition never held")
+	}
+	return out
+}
+
+func checkRunLifecycle(t *testing.T, deltas []contracts.Delta, r run) {
+	t.Helper()
+	order := []contracts.TrainState{contracts.Approaching, contracts.Arriving, contracts.DoorsOpen,
+		contracts.Boarding, contracts.DoorsClosed, contracts.Departing, contracts.Departed, stateRemoved}
+	ss := transitions(deltas)[trainKey{r.dep.Trainset, r.dep.Time.String()}]
+	if len(ss) != len(order) {
+		t.Fatalf("states %v", ss)
+	}
+	for k, s := range ss {
+		if s.state != order[k] {
+			t.Fatalf("state %d = %s, want %s (%v)", k, s.state, order[k], ss)
+		}
+	}
+	for _, d := range deltas {
+		if d.Departures == nil {
+			continue
+		}
+		for _, dep := range *d.Departures {
+			if dep.Actual != d.SimTime {
+				t.Fatalf("departure %+v emitted at %s", dep, d.SimTime)
+			}
+		}
+	}
+}
+
+func TestSetDelayLoweredMidBoarding(t *testing.T) {
+	w := newWorld(t, contracts.Weekday, "07:00:00")
+	i := w.hi
+	w.setDelay(i, 600)
+	sched := w.runs[i].dep.Time
+	deltas := delayScenario(t, w, i, 0, func(tr contracts.Train) bool {
+		return tr.State == contracts.Boarding && w.Now() > sched+60
+	})
+	checkRunLifecycle(t, deltas, w.runs[i])
+}
+
+func TestSetDelayRaisedWhileDoorsClosed(t *testing.T) {
+	w := newWorld(t, contracts.Weekday, "07:00:00")
+	i := w.hi
+	deltas := delayScenario(t, w, i, 300, func(tr contracts.Train) bool {
+		return tr.State == contracts.DoorsClosed
+	})
+	checkRunLifecycle(t, deltas, w.runs[i])
+	if r := w.runs[i]; r.depart != r.dep.Time {
+		t.Fatalf("departure moved to %s after doors closed, want %s", r.depart, r.dep.Time)
+	}
+}
+
+func TestCommandDeltaCarriesLiveClock(t *testing.T) {
+	w := newWorld(t, contracts.Weekday, "07:00:00")
+	w.clock.Multiplier = 10
+	if w.Snapshot().Clock.Multiplier != 10 {
+		t.Fatal("snapshot clock stale before re-render")
+	}
+	d := w.commandDelta()
+	if d.Clock == nil || d.Clock.Multiplier != 10 || d.SimTime != "07:00:00" || d.Seq != 1 {
+		t.Fatalf("command delta = %+v", d)
+	}
+}

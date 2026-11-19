@@ -150,7 +150,8 @@ func (w *World) render(t simtime.T, deps []contracts.Departure) state {
 }
 
 // Step advances one simulated second and returns the delta. At 23:59:59 it does not advance;
-// it auto-pauses instead.
+// it auto-pauses instead. Callers must not call Step while the clock is paused; the only
+// paused Step is the end-of-day one, which returns an otherwise empty delta.
 func (w *World) Step() contracts.Delta {
 	prev := w.cur
 	if prev.time >= simtime.DayEnd {
@@ -161,6 +162,18 @@ func (w *World) Step() contracts.Delta {
 	}
 	w.seq++
 	return diff(prev, w.cur, w.seq)
+}
+
+// commandDelta re-renders the current second after a command changed the world and returns
+// its delta: next seq, same sim_time, always carrying clock.
+func (w *World) commandDelta() contracts.Delta {
+	prev := w.cur
+	w.cur = w.render(prev.time, nil)
+	w.seq++
+	d := diff(prev, w.cur, w.seq)
+	c := w.clock
+	d.Clock = &c
+	return d
 }
 
 // Now is the current simulated time.
