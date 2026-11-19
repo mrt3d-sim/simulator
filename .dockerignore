@@ -1,0 +1,11 @@
+.git
+.github
+.claude
+.superpowers
+docs
+*.ndjson
+coverage.*
+*.test
+*.out
+.env
+.env.*

@@ -1,0 +1,224 @@
+// Command simulator runs the MRT Jakarta Bundaran HI world simulation. Concept/demo — not an
+// official MRT Jakarta product; data simulated.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/mrt3d-sim/simulator/internal/config"
+	"github.com/mrt3d-sim/simulator/internal/contracts"
+	"github.com/mrt3d-sim/simulator/internal/engine"
+	"github.com/mrt3d-sim/simulator/internal/ndjson"
+	"github.com/mrt3d-sim/simulator/internal/seed"
+	"github.com/mrt3d-sim/simulator/internal/simtime"
+	"github.com/mrt3d-sim/simulator/internal/world"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+const (
+	exitSuccess = 0
+	exitFailure = 1
+	exitUsage   = 2
+)
+
+type usageError struct{ msg string }
+
+func (e usageError) Error() string { return e.msg }
+
+func usagef(format string, a ...any) error { return usageError{fmt.Sprintf(format, a...)} }
+
+type options struct {
+	seed       int64
+	dayType    contracts.DayType
+	start      simtime.T
+	multiplier int
+	stdout     bool
+	record     string
+	fast       bool
+	until      simtime.T
+	script     string
+}
+
+func (o options) mode() string {
+	switch {
+	case o.stdout:
+		return "stdout"
+	case o.record != "":
+		return "record"
+	}
+	return "amqp"
+}
+
+func envOr(getenv func(string) string, key, def string) string {
+	if v := getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (options, error) {
+	fs := flag.NewFlagSet("simulator", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var (
+		o       options
+		seedS   = fs.String("seed", envOr(getenv, "SIM_SEED", "42"), "random seed (env SIM_SEED)")
+		dayS    = fs.String("day-type", envOr(getenv, "SIM_DAY_TYPE", "weekday"), "weekday or weekend_holiday (env SIM_DAY_TYPE)")
+		startS  = fs.String("start", envOr(getenv, "SIM_START_TIME", "05:00:00"), "start time 05:00:00-23:59:59 (env SIM_START_TIME)")
+		multS   = fs.String("multiplier", envOr(getenv, "SIM_MULTIPLIER", "1"), "speed multiplier 1-60 (env SIM_MULTIPLIER)")
+		untilS  = fs.String("until", "", "stop after this simulated time; only with --fast (default 23:59:59)")
+		scriptS = fs.String("script", "", "command script JSON; only with --fast")
+		recordS = fs.String("record", "", "write NDJSON events to this file")
+		stdoutB = fs.Bool("stdout", false, "write NDJSON events to stdout, no RabbitMQ")
+		fastB   = fs.Bool("fast", false, "run on a virtual clock, as fast as possible; needs --stdout or --record")
+	)
+	if err := fs.Parse(args); err != nil {
+		return o, usageError{err.Error()}
+	}
+	if fs.NArg() > 0 {
+		return o, usagef("unexpected argument %q", fs.Arg(0))
+	}
+	var err error
+	if o.seed, err = strconv.ParseInt(*seedS, 10, 64); err != nil || o.seed < 0 {
+		return o, usagef("invalid --seed %q: want a non-negative integer", *seedS)
+	}
+	o.dayType = contracts.DayType(*dayS)
+	if !o.dayType.Valid() {
+		return o, usagef("invalid --day-type %q: want weekday or weekend_holiday", *dayS)
+	}
+	if o.start, err = simtime.Parse(*startS); err != nil || !simtime.InJumpRange(o.start) {
+		return o, usagef("invalid --start %q: want HH:MM:SS within %s-%s", *startS, simtime.DayStart, simtime.DayEnd)
+	}
+	if o.multiplier, err = strconv.Atoi(*multS); err != nil || o.multiplier < 1 || o.multiplier > 60 {
+		return o, usagef("invalid --multiplier %q: want an integer 1-60", *multS)
+	}
+	o.stdout, o.record, o.fast, o.script = *stdoutB, *recordS, *fastB, *scriptS
+	if o.stdout && o.record != "" {
+		return o, usagef("--stdout and --record are mutually exclusive")
+	}
+	if o.fast && !o.stdout && o.record == "" {
+		return o, usagef("--fast requires --stdout or --record")
+	}
+	if *untilS != "" && !o.fast {
+		return o, usagef("--until requires --fast")
+	}
+	if o.script != "" && !o.fast {
+		return o, usagef("--script requires --fast")
+	}
+	if o.fast {
+		o.until = simtime.DayEnd
+		if *untilS != "" {
+			if o.until, err = simtime.Parse(*untilS); err != nil || !simtime.InJumpRange(o.until) {
+				return o, usagef("invalid --until %q: want HH:MM:SS within %s-%s", *untilS, simtime.DayStart, simtime.DayEnd)
+			}
+		}
+	}
+	return o, nil
+}
+
+func buildWorld(o options) (*world.World, error) {
+	a, err := config.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load assumptions: %w", err)
+	}
+	tts := map[contracts.DayType][]simtime.T{}
+	for _, d := range []contracts.DayType{contracts.Weekday, contracts.WeekendHoliday} {
+		if tts[d], err = seed.Timetable(d); err != nil {
+			return nil, fmt.Errorf("load timetable %s: %w", d, err)
+		}
+	}
+	fs, err := seed.Facilities()
+	if err != nil {
+		return nil, fmt.Errorf("load facilities: %w", err)
+	}
+	w, err := world.New(world.Params{
+		Seed: o.seed, DayType: o.dayType, Start: o.start, Multiplier: o.multiplier,
+		A: a, Timetables: tts, Facilities: fs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create world: %w", err)
+	}
+	return w, nil
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	o, err := parseOptions(args, getenv, stderr)
+	if err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintf(stderr, "simulator: %v\n", err)
+		}
+		return exitUsage
+	}
+	if o.mode() == "amqp" {
+		if getenv("AMQP_URL") == "" {
+			fmt.Fprintln(stderr, "simulator: AMQP_URL is not set")
+		} else {
+			fmt.Fprintln(stderr, "simulator: AMQP mode not implemented yet")
+		}
+		return exitUsage
+	}
+
+	var script []engine.ScriptEntry
+	if o.script != "" {
+		f, err := os.Open(o.script)
+		if err != nil {
+			fmt.Fprintf(stderr, "simulator: open --script: %v\n", err)
+			return exitUsage
+		}
+		script, err = engine.LoadScript(f)
+		f.Close()
+		if err != nil {
+			fmt.Fprintf(stderr, "simulator: load --script: %v\n", err)
+			return exitUsage
+		}
+	}
+
+	var out io.Writer = stdout
+	if o.record != "" {
+		f, err := os.Create(o.record)
+		if err != nil {
+			fmt.Fprintf(stderr, "simulator: create --record: %v\n", err)
+			return exitFailure
+		}
+		defer f.Close()
+		out = f
+	}
+	w, err := buildWorld(o)
+	if err != nil {
+		log.Error("startup failed", "err", err)
+		return exitFailure
+	}
+	sink := ndjson.New(out)
+	var clk engine.Clock = engine.RealClock{}
+	if o.fast {
+		clk = engine.NewVirtualClock(time.Now())
+	}
+	log.Info("start", "seed", o.seed, "day_type", string(o.dayType), "start", o.start.String(),
+		"multiplier", o.multiplier, "mode", o.mode())
+	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, Logger: log})
+	runErr := eng.Run(ctx)
+	if err := sink.Close(); err != nil && runErr == nil {
+		runErr = err
+	}
+	if runErr != nil {
+		log.Error("run failed", "err", runErr)
+		return exitFailure
+	}
+	return exitSuccess
+}
