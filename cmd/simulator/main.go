@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -93,19 +94,27 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if fs.NArg() > 0 {
 		return o, usagef("unexpected argument %q", fs.Arg(0))
 	}
+	explicit := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	name := func(flagName, envName string) string {
+		if !explicit[flagName] && getenv(envName) != "" {
+			return fmt.Sprintf("--%s (%s)", flagName, envName)
+		}
+		return "--" + flagName
+	}
 	var err error
 	if o.seed, err = strconv.ParseInt(*seedS, 10, 64); err != nil || o.seed < 0 {
-		return o, usagef("invalid --seed %q: want a non-negative integer", *seedS)
+		return o, usagef("invalid %s %q: want a non-negative integer", name("seed", "SIM_SEED"), *seedS)
 	}
 	o.dayType = contracts.DayType(*dayS)
 	if !o.dayType.Valid() {
-		return o, usagef("invalid --day-type %q: want weekday or weekend_holiday", *dayS)
+		return o, usagef("invalid %s %q: want weekday or weekend_holiday", name("day-type", "SIM_DAY_TYPE"), *dayS)
 	}
 	if o.start, err = simtime.Parse(*startS); err != nil || !simtime.InJumpRange(o.start) {
-		return o, usagef("invalid --start %q: want HH:MM:SS within %s-%s", *startS, simtime.DayStart, simtime.DayEnd)
+		return o, usagef("invalid %s %q: want HH:MM:SS within %s-%s", name("start", "SIM_START_TIME"), *startS, simtime.DayStart, simtime.DayEnd)
 	}
 	if o.multiplier, err = strconv.Atoi(*multS); err != nil || o.multiplier < 1 || o.multiplier > 60 {
-		return o, usagef("invalid --multiplier %q: want an integer 1-60", *multS)
+		return o, usagef("invalid %s %q: want an integer 1-60", name("multiplier", "SIM_MULTIPLIER"), *multS)
 	}
 	o.stdout, o.record, o.fast, o.script = *stdoutB, *recordS, *fastB, *scriptS
 	if o.stdout && o.record != "" {
@@ -189,20 +198,20 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		}
 	}
 
-	var out io.Writer = stdout
-	if o.record != "" {
-		f, err := os.Create(o.record)
-		if err != nil {
-			fmt.Fprintf(stderr, "simulator: create --record: %v\n", err)
-			return exitFailure
-		}
-		defer f.Close()
-		out = f
-	}
 	w, err := buildWorld(o)
 	if err != nil {
 		log.Error("startup failed", "err", err)
 		return exitFailure
+	}
+	var out io.Writer = stdout
+	var rec recordFile
+	if o.record != "" {
+		rec, err = createRecord(o.record)
+		if err != nil {
+			fmt.Fprintf(stderr, "simulator: create --record: %v\n", err)
+			return exitFailure
+		}
+		out = rec
 	}
 	sink := ndjson.New(out)
 	var clk engine.Clock = engine.RealClock{}
@@ -213,12 +222,73 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		"multiplier", o.multiplier, "mode", o.mode())
 	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, Logger: log})
 	runErr := eng.Run(ctx)
-	if err := sink.Close(); err != nil && runErr == nil {
-		runErr = err
+	if err := sink.Close(); err != nil {
+		runErr = errors.Join(runErr, err)
+	}
+	if rec != nil {
+		if runErr != nil {
+			rec.Abort()
+		} else if err := rec.Commit(); err != nil {
+			runErr = err
+		}
 	}
 	if runErr != nil {
 		log.Error("run failed", "err", runErr)
 		return exitFailure
 	}
 	return exitSuccess
+}
+
+// recordFile is the --record output: written to a temp file next to the target and renamed into
+// place only after a clean run, so a failed run never truncates an existing fixture.
+type recordFile interface {
+	io.Writer
+	Commit() error
+	Abort()
+}
+
+type tempFile interface {
+	io.Writer
+	Name() string
+	Sync() error
+	Close() error
+}
+
+// createTemp is a seam for tests.
+var createTemp = func(dir string) (tempFile, error) { return os.CreateTemp(dir, ".record-*.tmp") }
+
+type atomicRecord struct {
+	f    tempFile
+	path string
+}
+
+func createRecord(path string) (recordFile, error) {
+	f, err := createTemp(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("create temp file: %w", err)
+	}
+	return &atomicRecord{f: f, path: path}, nil
+}
+
+func (r *atomicRecord) Write(p []byte) (int, error) { return r.f.Write(p) }
+
+func (r *atomicRecord) Commit() error {
+	err := r.f.Sync()
+	if cerr := r.f.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+	if err != nil {
+		_ = os.Remove(r.f.Name())
+		return fmt.Errorf("finish --record file: %w", err)
+	}
+	if err := os.Rename(r.f.Name(), r.path); err != nil {
+		_ = os.Remove(r.f.Name())
+		return fmt.Errorf("move --record file into place: %w", err)
+	}
+	return nil
+}
+
+func (r *atomicRecord) Abort() {
+	_ = r.f.Close()
+	_ = os.Remove(r.f.Name())
 }

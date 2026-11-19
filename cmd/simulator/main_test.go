@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,5 +148,87 @@ func TestStdoutStopsOnCancel(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"type":"snapshot"`) {
 		t.Fatalf("no initial snapshot flushed: %q", out.String())
+	}
+}
+
+type failFile struct {
+	*os.File
+	syncErr, closeErr error
+}
+
+func (f failFile) Sync() error { _ = f.File.Sync(); return f.syncErr }
+func (f failFile) Close() error {
+	_ = f.File.Close()
+	return f.closeErr
+}
+
+func TestRecordFinishFailureExitsNonZero(t *testing.T) {
+	for name, ff := range map[string]failFile{
+		"close": {closeErr: errors.New("disk full")},
+		"sync":  {syncErr: errors.New("io error")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "x.ndjson")
+			if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			orig := createTemp
+			createTemp = func(d string) (tempFile, error) {
+				f, err := os.CreateTemp(d, ".record-*.tmp")
+				ff.File = f
+				return ff, err
+			}
+			t.Cleanup(func() { createTemp = orig })
+			code, _, stderr := runArgs(t, nil, "--record", path, "--fast", "--start", "07:00:00", "--until", "07:00:03")
+			if code == 0 || !strings.Contains(stderr, "--record") {
+				t.Fatalf("code %d stderr %s, want non-zero naming --record", code, stderr)
+			}
+			if b, _ := os.ReadFile(path); string(b) != "old\n" {
+				t.Fatalf("existing fixture replaced: %q", b)
+			}
+			if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+				t.Fatalf("temp file left behind: %v", ents)
+			}
+		})
+	}
+}
+
+func TestStartupFailureKeepsExistingRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.ndjson")
+	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := runArgs(t, nil, "--record", path, "--fast", "--multiplier", "99")
+	if code != 2 {
+		t.Fatalf("code %d, want 2", code)
+	}
+	code, _, _ = runArgs(t, nil, "--record", path, "--fast", "--start", "23:59:59", "--until", "23:59:59")
+	if code == 0 {
+		t.Fatal("until == start succeeded")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "old\n" {
+		t.Fatalf("existing fixture touched: %q", b)
+	}
+}
+
+func TestEnvErrorNamesVariable(t *testing.T) {
+	tests := []struct{ env, val, flag string }{
+		{"SIM_SEED", "abc", "--seed"},
+		{"SIM_MULTIPLIER", "99", "--multiplier"},
+		{"SIM_START_TIME", "04:00:00", "--start"},
+		{"SIM_DAY_TYPE", "sunday", "--day-type"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.env, func(t *testing.T) {
+			code, _, stderr := runArgs(t, map[string]string{tc.env: tc.val}, "--stdout")
+			if want := "invalid " + tc.flag + " (" + tc.env + ")"; code != 2 || !strings.Contains(stderr, want) {
+				t.Fatalf("code %d stderr %q, want %q", code, stderr, want)
+			}
+		})
+	}
+	_, _, stderr := runArgs(t, map[string]string{"SIM_SEED": "1"}, "--stdout", "--seed", "x")
+	if strings.Contains(stderr, "SIM_SEED") {
+		t.Fatalf("flag-sourced error names env: %s", stderr)
 	}
 }
