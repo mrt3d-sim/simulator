@@ -1,0 +1,6 @@
+package: contracts
+generate:
+  models: true
+output: internal/contracts/types.go
+output-options:
+  skip-prune: true
