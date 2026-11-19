@@ -649,3 +649,55 @@ func TestNFR06_Determinism(t *testing.T) {
 		t.Fatal("different epoch: output differs beyond emitted_at")
 	}
 }
+
+func TestRebaseAfterJump(t *testing.T) {
+	h := startFake(t, "07:00:00", 60, Options{})
+	h.clk.Advance(t, 7*time.Millisecond)
+	before := len(h.sink.of("delta"))
+	h.submit(t, cmdJSON("jump", `"time":"12:00:00"`))
+	afterJump := len(h.sink.of("delta"))
+	if afterJump != before+1 {
+		t.Fatalf("jump deltas = %d, want 1", afterJump-before)
+	}
+	h.clk.Advance(t, 10*time.Millisecond)
+	if n := len(h.sink.of("delta")); n != afterJump {
+		t.Fatalf("tick fired %d ms after jump, want one interval (16.7 ms)", 10)
+	}
+	h.clk.Advance(t, 7*time.Millisecond)
+	if n := len(h.sink.of("delta")); n != afterJump+1 {
+		t.Fatalf("deltas after one interval = %d, want exactly 1 more", n-afterJump)
+	}
+}
+
+func TestStartedClosesAfterInitialSnapshot(t *testing.T) {
+	clk := newFakeClock(epoch)
+	sink := newMemSink()
+	eng := New(newWorld(t, "07:00:00", 1), clk, sink, Options{})
+	select {
+	case <-eng.Started():
+		t.Fatal("Started closed before Run")
+	default:
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- eng.Run(ctx) }()
+	select {
+	case <-eng.Started():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Started never closed")
+	}
+	if n := len(sink.all()); n < 1 {
+		t.Fatalf("events at Started = %d, want initial snapshot published", n)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestVirtualClockRequiresFast(t *testing.T) {
+	eng := New(newWorld(t, "07:00:00", 1), NewVirtualClock(epoch), newMemSink(), Options{})
+	if err := eng.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "Fast") {
+		t.Fatalf("Run err = %v, want error mentioning Fast", err)
+	}
+}
