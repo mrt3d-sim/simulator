@@ -25,7 +25,10 @@ type run struct {
 	doorsOpen simtime.T
 	depart    simtime.T // expected departure D; fixed once departed
 
-	load float64
+	alight   int // passengers on board at arrival, drawn when the run spawns
+	alighted int
+	boarded  int
+	load     float64
 }
 
 func (w *World) appearAt(r *run) simtime.T {

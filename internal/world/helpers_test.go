@@ -102,3 +102,9 @@ func mustT(t testing.TB, s string) simtime.T {
 	}
 	return v
 }
+
+// setWaiting overrides the waiting count of a track (test hook, SIM-14).
+func (w *World) setWaiting(track, n int) { w.waiting[track-1] = n }
+
+// boarded is the number of passengers boarded on departure index i.
+func (w *World) boarded(i int) int { return w.runs[i].boarded }

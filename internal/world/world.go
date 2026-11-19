@@ -45,6 +45,12 @@ type World struct {
 	hi   int // first run not yet appeared
 
 	cur state
+
+	rates    map[contracts.DayType]*dayRates
+	waiting  [tracks]int
+	egress   [tracks][]cohort
+	totals   totals
+	alertSeq int // alert id counter for the process life; survives rebuild like seq
 }
 
 // state is the rendered, contract-level view at one simulated second. Slices are never
@@ -101,6 +107,9 @@ func (w *World) rebuild(target simtime.T) {
 		w.runs[i] = run{dep: d}
 	}
 	w.lo, w.hi = 0, 0
+	w.waiting = [tracks]int{}
+	w.egress = [tracks][]cohort{}
+	w.totals = totals{}
 
 	fs := make([]contracts.FacilityState, len(w.p.Facilities))
 	for i, f := range w.p.Facilities {
@@ -120,19 +129,22 @@ func (w *World) rebuild(target simtime.T) {
 
 // advance moves the simulation to t and renders the new current state.
 func (w *World) advance(t simtime.T) {
+	spawnedFrom := w.hi
 	deps := w.advanceTrains(t)
+	w.stepDemand(t, spawnedFrom)
 	w.cur = w.render(t, deps)
 }
 
 func (w *World) render(t simtime.T, deps []contracts.Departure) state {
 	prev := w.cur
+	platforms := w.renderPlatforms()
 	next := state{
 		time:       t,
 		clock:      w.clock,
 		trains:     w.renderTrains(t),
-		platforms:  w.renderPlatforms(),
+		platforms:  platforms,
 		facilities: prev.facilities,
-		alerts:     prev.alerts,
+		alerts:     w.crowdAlerts(prev.alerts, platforms, t),
 		incidents:  prev.incidents,
 		recent:     prev.recent,
 		departures: deps,
@@ -184,17 +196,3 @@ func (w *World) Clock() contracts.Clock { return w.clock }
 
 // Seq is the seq of the last emitted delta (0 before the first).
 func (w *World) Seq() int64 { return w.seq }
-
-func (w *World) renderPlatforms() []contracts.Platform {
-	next := w.nextDepartures()
-	out := make([]contracts.Platform, 0, len(next))
-	for i, d := range next {
-		p := contracts.Platform{Track: i + 1, CrowdLevel: contracts.Normal}
-		if d >= 0 {
-			s := d.String()
-			p.NextDeparture = &s
-		}
-		out = append(out, p)
-	}
-	return out
-}
