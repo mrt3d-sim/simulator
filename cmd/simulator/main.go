@@ -223,6 +223,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		out = rec
 	}
 	sink := ndjson.New(out)
+	if o.stdout && !o.fast {
+		sink = ndjson.NewLive(out)
+	}
 	var clk engine.Clock = engine.RealClock{}
 	if o.fast {
 		clk = engine.NewVirtualClock(time.Now())
@@ -231,6 +234,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		"multiplier", o.multiplier, "mode", o.mode())
 	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, Logger: log})
 	runErr := eng.Run(ctx)
+	if runErr == nil && o.fast && ctx.Err() != nil && w.Now() < o.until {
+		runErr = fmt.Errorf("run interrupted at %s before --until %s", w.Now(), o.until)
+	}
 	if err := sink.Close(); err != nil {
 		runErr = errors.Join(runErr, err)
 	}

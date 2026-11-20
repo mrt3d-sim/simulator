@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -395,5 +397,56 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 	}
 	if len(inPeak) < 15*60 {
 		t.Fatalf("%d simulated seconds inside 07:00-09:00, want >= 900", len(inPeak))
+	}
+}
+
+// lineWatch is a concurrency-safe writer that signals when a written chunk contains want.
+type lineWatch struct {
+	want string
+	seen chan struct{}
+	once sync.Once
+}
+
+func (w *lineWatch) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), w.want) {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return len(p), nil
+}
+
+func TestSIM24_LiveStdoutFlushesDeltas(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &lineWatch{want: `"type":"delta"`, seen: make(chan struct{})}
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, []string{"--stdout", "--multiplier", "60"}, env(nil), out, io.Discard) }()
+	select {
+	case <-out.seen:
+	case <-time.After(2 * time.Second):
+		t.Error("no delta reached stdout within 2 s (before the first 5 s snapshot)")
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestRecordInterruptedKeepsExistingFixture(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.ndjson")
+	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out, errb bytes.Buffer
+	code := run(ctx, []string{"--record", path, "--fast", "--start", "07:00:00", "--until", "23:00:00"}, env(nil), &out, &errb)
+	if code != exitFailure || !strings.Contains(errb.String(), "interrupted") {
+		t.Fatalf("exit %d stderr %s, want %d naming the interruption", code, errb.String(), exitFailure)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "old\n" {
+		t.Fatalf("existing fixture replaced: %q", b)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("temp file left behind: %v", ents)
 	}
 }
