@@ -184,6 +184,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			fmt.Fprintln(stderr, "simulator: AMQP_URL is not set")
 			return exitUsage
 		}
+		if !amqpio.ValidURL(amqpURL) {
+			// Fixed text only: a parse error could quote part of the userinfo.
+			fmt.Fprintln(stderr, "simulator: invalid AMQP_URL")
+			return exitUsage
+		}
 		return runAMQP(ctx, o, amqpURL, getenv, log)
 	}
 
@@ -268,24 +273,28 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 		"multiplier", o.multiplier, "mode", o.mode(), "exchange", exchange, "queue", queue,
 		"health_addr", ln.Addr().String())
 	conn := amqpio.NewConn(amqpURL, log)
-	eng := engine.New(w, engine.RealClock{}, quietSink{amqpio.NewPublisher(conn, exchange)},
-		engine.Options{Logger: log})
+	pub := amqpio.NewPublisher(conn, exchange)
+	eng := engine.New(w, engine.RealClock{}, quietSink{pub}, engine.Options{Logger: log})
 
 	runCtx, cancel := context.WithCancel(ctx)
 	consumeDone := make(chan error, 1)
 	go func() {
-		select {
-		case <-eng.Started():
-			consumeDone <- amqpio.Consume(runCtx, conn, queue, eng.Submit)
-		case <-runCtx.Done():
-			consumeDone <- nil
-		}
+		consumeDone <- runConsumer(runCtx, cancel, log, eng.Started(), func(ctx context.Context) error {
+			return amqpio.Consume(ctx, conn, queue, eng.Submit)
+		})
+	}()
+	watchDone := make(chan struct{})
+	go func() {
+		pub.Watch(runCtx, eng.RequestSnapshot)
+		close(watchDone)
 	}()
 	runErr := eng.Run(runCtx)
 	cancel()
-	if err := <-consumeDone; err != nil && !errors.Is(err, engine.ErrNotRunning) {
+	if err := <-consumeDone; err != nil {
 		runErr = errors.Join(runErr, err)
 	}
+	<-watchDone
+	pub.Close()
 	conn.Close()
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer shutCancel()
@@ -302,11 +311,31 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 	return exitSuccess
 }
 
-// quietSink hides ErrDisconnected from the engine: the publisher already logs each outage once.
+// runConsumer answers commands once the engine has started. A consumer failure other than the
+// engine stopping is logged and cancels the run, so the process exits non-zero.
+func runConsumer(ctx context.Context, cancel context.CancelFunc, log *slog.Logger, started <-chan struct{},
+	consume func(context.Context) error) error {
+	select {
+	case <-started:
+	case <-ctx.Done():
+		return nil
+	}
+	err := consume(ctx)
+	if err == nil || errors.Is(err, engine.ErrNotRunning) {
+		return nil
+	}
+	log.Error("command consumer failed", "err", err)
+	cancel()
+	return err
+}
+
+// quietSink hides publisher drops from the engine: the publisher counts them and logs once per
+// outage.
 type quietSink struct{ p *amqpio.Publisher }
 
 func (s quietSink) Publish(kind string, body []byte) error {
-	if err := s.p.Publish(kind, body); err != nil && !errors.Is(err, amqpio.ErrDisconnected) {
+	err := s.p.Publish(kind, body)
+	if err != nil && !errors.Is(err, amqpio.ErrDisconnected) && !errors.Is(err, amqpio.ErrDropped) {
 		return err
 	}
 	return nil

@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mrt3d-sim/simulator/internal/engine"
 	"github.com/mrt3d-sim/simulator/internal/schema"
 	"github.com/mrt3d-sim/simulator/internal/testenv"
 )
@@ -134,6 +136,49 @@ func TestAMQPURLRequired(t *testing.T) {
 	code, _, stderr := runArgs(t, nil)
 	if code != 2 || !strings.Contains(stderr, "AMQP_URL is not set") {
 		t.Fatalf("code %d stderr %s", code, stderr)
+	}
+}
+
+func TestAMQPURLInvalid(t *testing.T) {
+	head, tail := "Zq9"+"Kp", "Xw7"+"Lm"
+	for _, sep := range []string{"#", "/", "?", `"`} {
+		url := "amqp://" + "u:" + head + sep + tail + "@127.0.0.1:1/"
+		code, _, stderr := runArgs(t, map[string]string{"AMQP_URL": url, "HEALTH_ADDR": "127.0.0.1:0"})
+		if code != 2 || !strings.Contains(stderr, "invalid AMQP_URL") {
+			t.Fatalf("sep %q: code %d stderr %s", sep, code, stderr)
+		}
+		if strings.Contains(stderr, head) || strings.Contains(stderr, tail) {
+			t.Fatalf("sep %q: stderr leaks part of the credential: %s", sep, stderr)
+		}
+	}
+}
+
+func TestConsumerFailureCancelsRun(t *testing.T) {
+	started := make(chan struct{})
+	close(started)
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantCancel bool
+	}{
+		{"failure", errors.New("boom"), true},
+		{"engine stopped", engine.ErrNotRunning, false},
+		{"clean", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var logb bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logb, nil))
+			err := runConsumer(ctx, cancel, log, started, func(context.Context) error { return tc.err })
+			cancelled := ctx.Err() != nil
+			if cancelled != tc.wantCancel || (err != nil) != tc.wantCancel {
+				t.Fatalf("cancelled %v err %v, want cancel %v", cancelled, err, tc.wantCancel)
+			}
+			if tc.wantCancel && !strings.Contains(logb.String(), "command consumer failed") {
+				t.Fatalf("no failure log: %s", logb.String())
+			}
+		})
 	}
 }
 

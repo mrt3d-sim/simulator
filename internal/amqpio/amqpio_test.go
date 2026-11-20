@@ -47,6 +47,42 @@ func TestRedactErrorHidesUserinfo(t *testing.T) {
 	if !errors.Is(err, inner) {
 		t.Fatalf("redacted error does not wrap the original")
 	}
+
+	quoted := redactErr(u, fmt.Errorf("parse %q: bad", u))
+	if strings.Contains(quoted.Error(), pass) {
+		t.Fatalf("quoted URL leaks the credential: %s", quoted)
+	}
+}
+
+// TestDialUnparseableURLHidesUserinfo covers secrets with characters that break URL parsing
+// (unencoded #, /, ?, quote, backslash): no fragment of the secret may reach the error text.
+func TestDialUnparseableURLHidesUserinfo(t *testing.T) {
+	for _, sep := range []string{"#", "/", "?", `"`, `\\`} {
+		head, tail := "Zq9"+"Kp", "Xw7"+"Lm"
+		raw := userinfoURL("bob", head+sep+tail, "127.0.0.1:1/")
+		_, err := dialURL(raw)
+		if err == nil {
+			t.Fatalf("sep %q: dial succeeded", sep)
+		}
+		if msg := err.Error(); strings.Contains(msg, head) || strings.Contains(msg, tail) {
+			t.Fatalf("sep %q: error leaks part of the credential: %s", sep, msg)
+		}
+	}
+}
+
+func TestValidURL(t *testing.T) {
+	pass := "Zq9" + "#Xw7"
+	for in, want := range map[string]bool{
+		"amqp://127.0.0.1:5672/":          true,
+		userinfoURL("u", "pw", "h:5672/"): true,
+		userinfoURL("u", pass, "h:5672/"): false,
+		"http://h/":                       false,
+		"":                                false,
+	} {
+		if got := ValidURL(in); got != want {
+			t.Errorf("ValidURL(case %d chars) = %v, want %v", len(in), got, want)
+		}
+	}
 }
 
 type fakeAck struct {
@@ -86,6 +122,7 @@ type fakeChannel struct {
 	queues     []string
 	qos        int
 	deliveries chan amqp.Delivery
+	block      chan struct{} // when set, PublishWithContext waits on it and ignores ctx, like a stuck socket write
 }
 
 func (f *fakeChannel) ExchangeDeclare(name, kind string, durable, autoDelete, internal, noWait bool, _ amqp.Table) error {
@@ -114,6 +151,9 @@ func (f *fakeChannel) Consume(string, string, bool, bool, bool, bool, amqp.Table
 }
 
 func (f *fakeChannel) PublishWithContext(_ context.Context, exchange, key string, _, _ bool, msg amqp.Publishing) error {
+	if f.block != nil {
+		<-f.block
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pubs = append(f.pubs, published{exchange, key, msg})
@@ -130,17 +170,18 @@ type fakeSession struct {
 	ch     *fakeChannel
 	closed chan struct{}
 	once   sync.Once
+	sess   *session
 }
 
 func newFakeSession() *fakeSession {
-	return &fakeSession{ch: &fakeChannel{deliveries: make(chan amqp.Delivery)}, closed: make(chan struct{})}
+	fs := &fakeSession{ch: &fakeChannel{deliveries: make(chan amqp.Delivery)}, closed: make(chan struct{})}
+	fs.sess = &session{ch: fs.ch, closed: fs.closed, close: fs.drop}
+	return fs
 }
 
 func (s *fakeSession) drop() { s.once.Do(func() { close(s.closed) }) }
 
-func (s *fakeSession) session() *session {
-	return &session{ch: s.ch, closed: s.closed, close: s.drop}
-}
+func (s *fakeSession) session() *session { return s.sess }
 
 // fakeDialer hands out queued sessions in order and fails when none is queued.
 type fakeDialer struct {
@@ -342,6 +383,7 @@ func TestPublisherDropsWhileDisconnected(t *testing.T) {
 	d := &fakeDialer{}
 	c, buf := testConn(t, d)
 	p := NewPublisher(c, "ex")
+	t.Cleanup(p.Close)
 	for range 3 {
 		if err := p.Publish("delta", []byte(`{}`)); !errors.Is(err, ErrDisconnected) {
 			t.Fatalf("Publish = %v, want ErrDisconnected", err)
@@ -357,18 +399,136 @@ func TestPublisherDropsWhileDisconnected(t *testing.T) {
 	if err := p.Publish("snapshot", []byte(`{"b":2}`)); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
+	waitFor(t, "two publishes", func() bool { return len(fs.ch.published()) == 2 })
 	if got := fs.ch.exchanges; len(got) != 1 || got[0] != "ex/topic/true" {
 		t.Errorf("exchange declares %v, want one durable topic ex", got)
 	}
 	pubs := fs.ch.published()
-	if len(pubs) != 2 || pubs[0].key != "delta" || pubs[1].key != "snapshot" || pubs[0].exchange != "ex" ||
+	if pubs[0].key != "delta" || pubs[1].key != "snapshot" || pubs[0].exchange != "ex" ||
 		pubs[0].msg.ContentType != "application/json" {
 		t.Fatalf("published %+v", pubs)
 	}
+	waitFor(t, "resume log", func() bool { return strings.Contains(buf.String(), "events publishing resumed") })
 
 	fs.drop()
 	waitFor(t, "disconnect", func() bool { return errors.Is(p.Publish("delta", nil), ErrDisconnected) })
 	if n := strings.Count(buf.String(), "events dropped, broker disconnected"); n != 2 {
 		t.Fatalf("second outage logged %d drops total, want 2: %s", n, buf.String())
 	}
+}
+
+// TestPublishNeverBlocksEngine: a broker write that hangs (amqp091 ignores the ctx deadline on a
+// blocked socket) must not hold the engine-side Publish; overflow is dropped and logged once.
+func TestPublishNeverBlocksEngine(t *testing.T) {
+	d := &fakeDialer{}
+	fs := newFakeSession()
+	fs.ch.block = make(chan struct{})
+	d.push(fs)
+	c, buf := testConn(t, d)
+	p := NewPublisher(c, "ex")
+	t.Cleanup(func() { close(fs.ch.block); p.Close() })
+	waitFor(t, "connection", func() bool { _, err := c.Channel(); return err == nil })
+
+	start := time.Now()
+	var dropped int
+	for range 3 * publishQueueSize {
+		if err := p.Publish("delta", []byte(`{}`)); errors.Is(err, ErrDropped) {
+			dropped++
+		}
+	}
+	if el := time.Since(start); el > 500*time.Millisecond {
+		t.Fatalf("Publish calls took %v with a stuck broker write", el)
+	}
+	if dropped == 0 {
+		t.Fatal("no event dropped although the queue overflowed")
+	}
+	if n := strings.Count(buf.String(), "events dropped"); n != 1 {
+		t.Fatalf("drop logged %d times, want once: %s", n, buf.String())
+	}
+}
+
+func TestPublisherTreatsBlockedAsDisconnected(t *testing.T) {
+	d := &fakeDialer{}
+	fs := newFakeSession()
+	fs.sess.blocked.Store(true)
+	d.push(fs)
+	c, buf := testConn(t, d)
+	p := NewPublisher(c, "ex")
+	t.Cleanup(p.Close)
+	waitFor(t, "connection", func() bool { _, err := c.Channel(); return err == nil })
+	if err := p.Publish("delta", []byte(`{}`)); !errors.Is(err, ErrDisconnected) {
+		t.Fatalf("Publish while blocked = %v, want ErrDisconnected", err)
+	}
+	if !strings.Contains(buf.String(), "events dropped") {
+		t.Fatalf("no drop log: %s", buf.String())
+	}
+	fs.sess.blocked.Store(false)
+	waitFor(t, "publish after unblock", func() bool {
+		_ = p.Publish("delta", []byte(`{}`))
+		return len(fs.ch.published()) > 0
+	})
+}
+
+func TestConsumerSkipsReplyWhileBlocked(t *testing.T) {
+	d := &fakeDialer{}
+	fs := newFakeSession()
+	fs.sess.blocked.Store(true)
+	fs.ch.block = make(chan struct{})
+	defer close(fs.ch.block)
+	d.push(fs)
+	c, _ := testConn(t, d)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = Consume(ctx, c, "q", ackSubmit) }()
+	ack := &fakeAck{}
+	fs.ch.deliveries <- amqp.Delivery{Acknowledger: ack, DeliveryTag: 1, CorrelationId: corrA, ReplyTo: "r",
+		Body: []byte(`{"command":"set_speed","correlation_id":"` + corrA + `","multiplier":2}`)}
+	waitFor(t, "ack while blocked", func() bool {
+		ack.mu.Lock()
+		defer ack.mu.Unlock()
+		return len(ack.acks) == 1
+	})
+}
+
+// TestBackoffKeepsGrowingOnShortSessions: a session that dies right after dialing (e.g.
+// ACCESS_REFUSED on declare) must back off, not spin.
+func TestBackoffKeepsGrowingOnShortSessions(t *testing.T) {
+	var mu sync.Mutex
+	dials := 0
+	dial := func() (*session, error) {
+		mu.Lock()
+		dials++
+		mu.Unlock()
+		fs := newFakeSession()
+		fs.drop()
+		return fs.session(), nil
+	}
+	c := newConn(dial, slog.New(slog.DiscardHandler), 10*time.Millisecond, 80*time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	c.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	// 10+20+40+80+80+80 ms of backoff fit ~6-7 dials in 300 ms; a reset backoff would allow ~30.
+	if dials > 9 {
+		t.Fatalf("%d dials in 300 ms, backoff not growing", dials)
+	}
+}
+
+func TestWatchCallsOnConnectPerConnection(t *testing.T) {
+	d := &fakeDialer{}
+	first, second := newFakeSession(), newFakeSession()
+	d.push(first)
+	c, _ := testConn(t, d)
+	p := NewPublisher(c, "ex")
+	t.Cleanup(p.Close)
+	var mu sync.Mutex
+	calls := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Watch(ctx, func() { mu.Lock(); calls++; mu.Unlock() })
+	count := func() int { mu.Lock(); defer mu.Unlock(); return calls }
+	waitFor(t, "first connect hook", func() bool { return count() == 1 })
+	d.push(second)
+	first.drop()
+	waitFor(t, "reconnect hook", func() bool { return count() == 2 })
 }
