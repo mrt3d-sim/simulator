@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -303,5 +304,96 @@ func TestRecordMissingDirNamesTarget(t *testing.T) {
 	code, _, stderr := runArgs(t, nil, "--record", path, "--fast")
 	if code != 1 || !strings.Contains(stderr, path) {
 		t.Fatalf("code %d stderr %q, want exit 1 naming %s", code, stderr, path)
+	}
+}
+
+func TestPLAT06_FixtureScript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture.ndjson")
+	code, _, stderr := runArgs(t, nil, "--record", path, "--seed", "42", "--day-type", "weekday",
+		"--start", "06:55:00", "--until", "07:25:00", "--multiplier", "1", "--fast",
+		"--script", "../../testdata/plat06-script.json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateLines(t, string(b))
+
+	type event struct {
+		Type    string `json:"type"`
+		Seq     int    `json:"seq"`
+		SimTime string `json:"sim_time"`
+		Alerts  []struct {
+			ClearedAt string            `json:"cleared_at"`
+			Params    map[string]string `json:"params"`
+		} `json:"alerts"`
+		Incidents []struct {
+			ClearedAt string `json:"cleared_at"`
+		} `json:"incidents"`
+		Facilities []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"facilities"`
+	}
+	var evs []event
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e event
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		evs = append(evs, e)
+	}
+	if first := evs[0]; first.Type != "snapshot" || first.Seq != 0 {
+		t.Fatalf("first line %s seq %d, want snapshot seq 0", first.Type, first.Seq)
+	}
+	if last := evs[len(evs)-1]; last.SimTime != "07:25:00" {
+		t.Fatalf("last sim_time %s, want 07:25:00", last.SimTime)
+	}
+	facility := func(e event, status string) bool {
+		for _, f := range e.Facilities {
+			if f.ID == "ESC-P2" && f.Status == status {
+				return true
+			}
+		}
+		return false
+	}
+	incidentCleared := func(in []struct {
+		ClearedAt string `json:"cleared_at"`
+	}) bool {
+		for _, i := range in {
+			if i.ClearedAt == "07:12:00" {
+				return true
+			}
+		}
+		return false
+	}
+	var out, cleared bool
+	inPeak := map[string]bool{}
+	for _, e := range evs {
+		if e.Type != "delta" {
+			continue
+		}
+		if e.SimTime >= "07:00:00" && e.SimTime < "09:00:00" {
+			inPeak[e.SimTime] = true
+		}
+		for _, a := range e.Alerts {
+			if a.Params["facility_id"] != "ESC-P2" {
+				continue
+			}
+			if a.ClearedAt == "" && e.SimTime == "07:05:00" && facility(e, "out_of_service") {
+				out = true
+			}
+			if a.ClearedAt == "07:12:00" && incidentCleared(e.Incidents) && facility(e, "in_service") {
+				cleared = true
+			}
+		}
+	}
+	if !out || !cleared {
+		t.Fatalf("ESC-P2 out of service at 07:05:00 = %v, cleared at 07:12:00 = %v", out, cleared)
+	}
+	if len(inPeak) < 15*60 {
+		t.Fatalf("%d simulated seconds inside 07:00-09:00, want >= 900", len(inPeak))
 	}
 }
