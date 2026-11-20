@@ -32,6 +32,13 @@ jobs:
         env:
           SIM_REQUIRE_PLATFORM: "1"
         run: go test ./...
+      - name: coverage gate
+        working-directory: simulator
+        env:
+          SIM_REQUIRE_PLATFORM: "1"
+        run: |
+          go test -coverprofile=coverage.out ./internal/world/
+          go tool cover -func=coverage.out | awk '/^total:/ {sub("%","",$3); if ($3+0 < 70) {print "coverage " $3 "% < 70%"; exit 1} else print "coverage " $3 "%"}'
       - name: check-secrets
         working-directory: simulator
         run: bash ../platform/scripts/check-secrets.sh .
