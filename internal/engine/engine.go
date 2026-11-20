@@ -282,7 +282,9 @@ func (e *Engine) runScript() error {
 
 // apply runs a command, publishes its delta and re-bases the tick deadline at now when the
 // multiplier changed, the world resumed or the command rebuilt the world (jump, reset,
-// set_day_type), so a slow rebuild never shows up as overdue ticks.
+// set_day_type), so a slow rebuild never shows up as overdue ticks. A rebuild also publishes a
+// snapshot right after its delta and restarts the snapshot cadence: a delta cannot replace
+// recent_departures, so consumers resync from that snapshot.
 func (e *Engine) apply(cmd contracts.Command) world.Result {
 	res := e.w.Apply(cmd)
 	if res.Delta != nil {
@@ -291,8 +293,13 @@ func (e *Engine) apply(cmd contracts.Command) world.Result {
 	c := e.w.Clock()
 	rebuilt := res.Ack != nil && (res.Ack.Command == contracts.CommandNameJump ||
 		res.Ack.Command == contracts.CommandNameReset || res.Ack.Command == contracts.CommandNameSetDayType)
+	now := e.clk.Now()
+	if rebuilt {
+		e.publishSnapshot()
+		e.nextSnap = now.Add(e.opt.SnapshotEvery)
+	}
 	if rebuilt || c.Multiplier != e.mult || (e.paused && !c.Paused) {
-		e.rebase(e.clk.Now())
+		e.rebase(now)
 	}
 	e.mult, e.paused = c.Multiplier, c.Paused
 	return res

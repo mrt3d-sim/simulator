@@ -236,3 +236,26 @@ func TestMalformedCommandsReject(t *testing.T) {
 		t.Fatalf("unknown command: %+v", r)
 	}
 }
+
+// TestSIM04_JumpOntoDepartureSecond: a rebuild landing on a departure second must not re-emit
+// that departure in its delta; it is already in recent_departures.
+func TestSIM04_JumpOntoDepartureSecond(t *testing.T) {
+	w := newWorld(t, contracts.Weekday, "07:01:00")
+	runUntil(w, mustT(t, "07:01:10"))
+	recent := w.Snapshot().RecentDepartures
+	if len(recent) == 0 || recent[len(recent)-1].Actual != "07:01:10" {
+		t.Fatalf("setup: no departure at 07:01:10 in %+v", recent)
+	}
+	for _, body := range []string{
+		`"command":"jump","time":"07:01:10"`,
+		`"command":"set_day_type","day_type":"weekday"`,
+		`"command":"reset","seed":42,"day_type":"weekday","time":"07:01:10","multiplier":1`,
+	} {
+		if r := mustAck(t, w, body); r.Delta.Departures != nil {
+			t.Fatalf("%s: delta re-emits departures %+v", body, *r.Delta.Departures)
+		}
+		if got := w.Snapshot().RecentDepartures; !reflect.DeepEqual(got, recent) {
+			t.Fatalf("%s: recent %+v, want %+v", body, got, recent)
+		}
+	}
+}
