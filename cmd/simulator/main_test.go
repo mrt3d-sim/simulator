@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -312,7 +313,7 @@ func TestRecordMissingDirNamesTarget(t *testing.T) {
 func TestPLAT06_FixtureScript(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fixture.ndjson")
 	code, _, stderr := runArgs(t, nil, "--record", path, "--seed", "42", "--day-type", "weekday",
-		"--start", "06:55:00", "--until", "07:25:00", "--multiplier", "1", "--fast",
+		"--start", "06:55:00", "--until", "07:50:00", "--multiplier", "1", "--fast",
 		"--script", "../../testdata/plat06-script.json")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -328,9 +329,15 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 		Seq     int    `json:"seq"`
 		SimTime string `json:"sim_time"`
 		Alerts  []struct {
+			ID        string            `json:"id"`
+			Key       string            `json:"key"`
 			ClearedAt string            `json:"cleared_at"`
 			Params    map[string]string `json:"params"`
 		} `json:"alerts"`
+		Platforms []struct {
+			Track      int    `json:"track"`
+			CrowdLevel string `json:"crowd_level"`
+		} `json:"platforms"`
 		Incidents []struct {
 			ClearedAt string `json:"cleared_at"`
 		} `json:"incidents"`
@@ -350,8 +357,8 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 	if first := evs[0]; first.Type != "snapshot" || first.Seq != 0 {
 		t.Fatalf("first line %s seq %d, want snapshot seq 0", first.Type, first.Seq)
 	}
-	if last := evs[len(evs)-1]; last.SimTime != "07:25:00" {
-		t.Fatalf("last sim_time %s, want 07:25:00", last.SimTime)
+	if last := evs[len(evs)-1]; last.SimTime != "07:50:00" {
+		t.Fatalf("last sim_time %s, want 07:50:00", last.SimTime)
 	}
 	facility := func(e event, status string) bool {
 		for _, f := range e.Facilities {
@@ -371,7 +378,17 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 		}
 		return false
 	}
+	crowdedTrack := func(e event, track string) bool {
+		for _, p := range e.Platforms {
+			if strconv.Itoa(p.Track) == track && p.CrowdLevel == "crowded" {
+				return true
+			}
+		}
+		return false
+	}
 	var out, cleared bool
+	crowdRaised := map[string]bool{}
+	crowdCleared := 0
 	inPeak := map[string]bool{}
 	for _, e := range evs {
 		if e.Type != "delta" {
@@ -379,6 +396,16 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 		}
 		if e.SimTime >= "07:00:00" && e.SimTime < "09:00:00" {
 			inPeak[e.SimTime] = true
+		}
+		for _, a := range e.Alerts {
+			if a.Key == "alert.platform_crowded" {
+				switch {
+				case a.ClearedAt == "" && crowdedTrack(e, a.Params["track"]):
+					crowdRaised[a.ID] = true
+				case a.ClearedAt != "" && crowdRaised[a.ID]:
+					crowdCleared++
+				}
+			}
 		}
 		for _, a := range e.Alerts {
 			if a.Params["facility_id"] != "ESC-P2" {
@@ -395,6 +422,10 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 	if !out || !cleared {
 		t.Fatalf("ESC-P2 out of service at 07:05:00 = %v, cleared at 07:12:00 = %v", out, cleared)
 	}
+	if len(crowdRaised) == 0 || crowdCleared == 0 {
+		t.Fatalf("crowded raises %d, clears %d; want at least one raise and its clear (SIM-14)", len(crowdRaised), crowdCleared)
+	}
+	t.Logf("crowded raises %d, clears %d", len(crowdRaised), crowdCleared)
 	if len(inPeak) < 15*60 {
 		t.Fatalf("%d simulated seconds inside 07:00-09:00, want >= 900", len(inPeak))
 	}
