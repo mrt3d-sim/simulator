@@ -135,10 +135,15 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	}
 	if o.fast {
 		o.until = simtime.DayEnd
+		untilName := "--until (default " + simtime.DayEnd.String() + ")"
 		if *untilS != "" {
 			if o.until, err = simtime.Parse(*untilS); err != nil || !simtime.InJumpRange(o.until) {
 				return o, usagef("invalid --until %q: want HH:MM:SS within %s-%s", *untilS, simtime.DayStart, simtime.DayEnd)
 			}
+			untilName = "--until " + o.until.String()
+		}
+		if o.until <= o.start {
+			return o, usagef("%s must be after %s %s", untilName, name("start", "SIM_START_TIME"), o.start)
 		}
 	}
 	return o, nil

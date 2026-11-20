@@ -450,3 +450,15 @@ func TestRecordInterruptedKeepsExistingFixture(t *testing.T) {
 		t.Fatalf("temp file left behind: %v", ents)
 	}
 }
+
+func TestFastStartAtDayEndIsUsageError(t *testing.T) {
+	for _, args := range [][]string{
+		{"--stdout", "--fast", "--start", "23:59:59"},
+		{"--stdout", "--fast", "--start", "08:00:00", "--until", "07:00:00"},
+	} {
+		code, _, stderr := runArgs(t, nil, args...)
+		if code != exitUsage || !strings.Contains(stderr, "--until") || !strings.Contains(stderr, "--start") {
+			t.Errorf("%v: exit %d stderr %q, want %d naming --until and --start", args, code, stderr, exitUsage)
+		}
+	}
+}
