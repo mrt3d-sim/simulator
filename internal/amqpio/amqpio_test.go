@@ -175,7 +175,7 @@ type fakeSession struct {
 
 func newFakeSession() *fakeSession {
 	fs := &fakeSession{ch: &fakeChannel{deliveries: make(chan amqp.Delivery)}, closed: make(chan struct{})}
-	fs.sess = &session{ch: fs.ch, closed: fs.closed, close: fs.drop}
+	fs.sess = &session{ch: fs.ch, cmd: fs.ch, closed: fs.closed, close: fs.drop}
 	return fs
 }
 
@@ -531,4 +531,58 @@ func TestWatchCallsOnConnectPerConnection(t *testing.T) {
 	d.push(second)
 	first.drop()
 	waitFor(t, "reconnect hook", func() bool { return count() == 2 })
+}
+
+// TestPublisherCloseBoundedWhileWriteStuck: shutdown must not wait forever on a publish stuck in
+// a blocked socket write.
+func TestPublisherCloseBoundedWhileWriteStuck(t *testing.T) {
+	d := &fakeDialer{}
+	fs := newFakeSession()
+	fs.ch.block = make(chan struct{})
+	defer close(fs.ch.block)
+	d.push(fs)
+	c, buf := testConn(t, d)
+	p := NewPublisher(c, "ex")
+	p.closeTimeout = 50 * time.Millisecond
+	waitFor(t, "connection", func() bool { _, err := c.Channel(); return err == nil })
+	if err := p.Publish("delta", []byte(`{}`)); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	start := time.Now()
+	p.Close()
+	if el := time.Since(start); el > time.Second {
+		t.Fatalf("Close took %v with a stuck publish", el)
+	}
+	if !strings.Contains(buf.String(), "publisher did not stop") {
+		t.Fatalf("no stuck-publisher log: %s", buf.String())
+	}
+}
+
+// TestResyncSnapshotAfterDrops: once publishing resumes after drops on the same connection
+// (overflow, broker unblocked), the connect hook is called again so consumers resync.
+func TestResyncSnapshotAfterDrops(t *testing.T) {
+	d := &fakeDialer{}
+	fs := newFakeSession()
+	fs.ch.block = make(chan struct{})
+	d.push(fs)
+	c, _ := testConn(t, d)
+	p := NewPublisher(c, "ex")
+	t.Cleanup(p.Close)
+	var mu sync.Mutex
+	calls := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Watch(ctx, func() { mu.Lock(); calls++; mu.Unlock() })
+	count := func() int { mu.Lock(); defer mu.Unlock(); return calls }
+	waitFor(t, "connect hook", func() bool { return count() == 1 })
+	for range 2 * publishQueueSize {
+		_ = p.Publish("delta", []byte(`{}`))
+	}
+	close(fs.ch.block)
+	waitFor(t, "resync hook after drops", func() bool { return count() == 2 })
+	time.Sleep(20 * time.Millisecond)
+	if n := count(); n != 2 {
+		t.Fatalf("hook called %d times, want connect + one resync", n)
+	}
 }

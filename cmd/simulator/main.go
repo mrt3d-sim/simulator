@@ -294,8 +294,8 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 		runErr = errors.Join(runErr, err)
 	}
 	<-watchDone
+	conn.Close() // first: its close deadline unblocks a publisher stuck in a socket write
 	pub.Close()
-	conn.Close()
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer shutCancel()
 	if err := srv.Shutdown(shutCtx); err != nil {

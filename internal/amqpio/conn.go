@@ -27,6 +27,8 @@ const (
 	minBackoff  = time.Second
 	maxBackoff  = 10 * time.Second
 	dialTimeout = 3 * time.Second
+	// closeDeadline bounds connection close, which otherwise waits behind a stuck socket write.
+	closeDeadline = 2 * time.Second
 )
 
 // Channel is the part of *amqp.Channel the publisher and consumer use.
@@ -41,7 +43,8 @@ type Channel interface {
 // session is one live connection and its channel. closed is closed when either goes down;
 // blocked is true while the broker throttles the connection (connection.blocked).
 type session struct {
-	ch      Channel
+	ch      Channel // events: used only by the publisher's writer goroutine
+	cmd     Channel // commands: used only by the consumer goroutine (consume, replies)
 	closed  <-chan struct{}
 	close   func()
 	blocked atomic.Bool
@@ -208,7 +211,14 @@ func dialURL(rawURL string) (*session, error) {
 	if err != nil {
 		return nil, redactErr(rawURL, err)
 	}
+	// One channel per goroutine: concurrent publishes and RPCs (basic.qos) on a shared channel
+	// interleave frames and the broker closes the connection with UNEXPECTED_FRAME.
 	ch, err := conn.Channel()
+	if err != nil {
+		_ = conn.Close()
+		return nil, redactErr(rawURL, err)
+	}
+	cmd, err := conn.Channel()
 	if err != nil {
 		_ = conn.Close()
 		return nil, redactErr(rawURL, err)
@@ -216,14 +226,16 @@ func dialURL(rawURL string) (*session, error) {
 	closed := make(chan struct{})
 	connClosed := conn.NotifyClose(make(chan *amqp.Error, 1))
 	chClosed := ch.NotifyClose(make(chan *amqp.Error, 1))
+	cmdClosed := cmd.NotifyClose(make(chan *amqp.Error, 1))
 	go func() {
 		select {
 		case <-connClosed:
 		case <-chClosed:
+		case <-cmdClosed:
 		}
 		close(closed)
 	}()
-	s := &session{ch: ch, closed: closed, close: func() { _ = conn.Close() }}
+	s := &session{ch: ch, cmd: cmd, closed: closed, close: func() { _ = conn.CloseDeadline(time.Now().Add(closeDeadline)) }}
 	blocked := conn.NotifyBlocked(make(chan amqp.Blocking, 4))
 	go func() {
 		for b := range blocked {

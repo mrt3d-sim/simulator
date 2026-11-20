@@ -30,7 +30,7 @@ func Consume(ctx context.Context, c *Conn, queue string, submit SubmitFunc) erro
 			return err
 		}
 		gen = g
-		deliveries, err := subscribe(s.ch, queue)
+		deliveries, err := subscribe(s.cmd, queue)
 		if err != nil {
 			c.log.Warn("command consumer setup failed, waiting for reconnect", "queue", queue, "err", err)
 			continue
@@ -123,7 +123,7 @@ func handle(ctx context.Context, c *Conn, s *session, d amqp.Delivery, submit Su
 		c.log.Warn("command reply skipped, broker blocked", "command", string(name))
 	} else {
 		pctx, cancel := context.WithTimeout(ctx, publishTimeout)
-		err = s.ch.PublishWithContext(pctx, "", d.ReplyTo, false, false, amqp.Publishing{
+		err = s.cmd.PublishWithContext(pctx, "", d.ReplyTo, false, false, amqp.Publishing{
 			ContentType:   "application/json",
 			CorrelationId: d.CorrelationId,
 			Body:          body,

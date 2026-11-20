@@ -266,9 +266,10 @@ func TestSIM20_OneDeltaPerTick(t *testing.T) {
 	c := dialClient(t, s, "delta")
 	v := validator(t)
 	c.waitFirst()
-	got := c.collect(5 * time.Second)
-	if n := len(got); n < 4 || n > 6 {
-		t.Fatalf("%d deltas in 5 s at 1x, want 5 ± 1", n)
+	// Opened right after a delta, a 5.5 s window holds exactly the next 5 ticks at 1x.
+	got := c.collect(5500 * time.Millisecond)
+	if n := len(got); n != 5 {
+		t.Fatalf("%d deltas in 5.5 s after a delta at 1x, want exactly 5", n)
 	}
 	prev := int64(-1)
 	for _, r := range got {
@@ -284,7 +285,7 @@ func TestSIM20_OneDeltaPerTick(t *testing.T) {
 		}
 		prev = seq
 	}
-	t.Logf("SIM-20: %d deltas in 5 s, seq %d..%d", len(got), seqOf(t, got[0].body), prev)
+	t.Logf("SIM-20: %d deltas in 5.5 s, seq %d..%d", len(got), seqOf(t, got[0].body), prev)
 }
 
 func TestSIM21_SnapshotsEvery5s(t *testing.T) {
