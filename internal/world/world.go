@@ -197,10 +197,13 @@ func (w *World) editDelta(edit func(*state)) contracts.Delta {
 }
 
 // rebuildDelta rebuilds the world at target for the current clock and returns the delta from
-// the state before; everything that ended (trains, alerts, incidents) is in it.
+// the state before; everything that ended (trains, alerts, incidents) is in it. Departures of the
+// silent rebuild are not re-emitted: recent_departures is replaced only by a snapshot, which the
+// engine publishes right after a rebuild.
 func (w *World) rebuildDelta(target simtime.T) contracts.Delta {
 	prev := w.cur
 	w.rebuild(target)
+	w.cur.departures = nil
 	return w.emitCommandDelta(prev)
 }
 
