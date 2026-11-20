@@ -43,3 +43,14 @@ func TestSinkWriteError(t *testing.T) {
 		t.Fatal("Close returned nil after write failure")
 	}
 }
+
+func TestSinkLiveFlushesEachEvent(t *testing.T) {
+	var buf bytes.Buffer
+	s := NewLive(&buf)
+	if err := s.Publish("delta", []byte(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "{\"a\":1}\n"; got != want {
+		t.Fatalf("live delta not flushed: %q, want %q", got, want)
+	}
+}
