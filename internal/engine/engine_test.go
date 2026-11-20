@@ -701,3 +701,52 @@ func TestVirtualClockRequiresFast(t *testing.T) {
 		t.Fatalf("Run err = %v, want error mentioning Fast", err)
 	}
 }
+
+func TestRequestSnapshotPublishesWithoutStepping(t *testing.T) {
+	h := startFake(t, "07:00:00", 1, Options{})
+	h.clk.Advance(t, 2*time.Second)
+	if n := len(h.sink.all()); n != 3 {
+		t.Fatalf("%d events after 2 s, want initial snapshot + 2 deltas", n)
+	}
+	h.eng.RequestSnapshot()
+	h.sink.waitFor(t, 4)
+	time.Sleep(20 * time.Millisecond)
+	snaps, deltas := h.sink.of("snapshot"), h.sink.of("delta")
+	if len(snaps) != 2 || len(deltas) != 2 {
+		t.Fatalf("snapshots %d deltas %d, want 2 and 2 (no step)", len(snaps), len(deltas))
+	}
+	s, last := head(t, snaps[1]), head(t, deltas[1])
+	if s.Seq != last.Seq || s.SimTime != last.SimTime || !s.EmittedAt.Equal(epoch.Add(2*time.Second)) {
+		t.Fatalf("requested snapshot %+v, last delta %+v", s, last)
+	}
+	h.clk.Advance(t, 4900*time.Millisecond)
+	if n := len(h.sink.of("snapshot")); n != 2 {
+		t.Fatalf("%d snapshots 4.9 s after the requested one, want cadence rebased", n)
+	}
+	h.clk.Advance(t, 100*time.Millisecond)
+	snaps = h.sink.of("snapshot")
+	if len(snaps) != 3 || !head(t, snaps[2]).EmittedAt.Equal(epoch.Add(7*time.Second)) {
+		t.Fatalf("next snapshot not 5 s after the requested one: %d snapshots", len(snaps))
+	}
+}
+
+func TestRequestSnapshotBeforeRunCoalesces(t *testing.T) {
+	clk, sink := newFakeClock(epoch), newMemSink()
+	e := New(newWorld(t, "07:00:00", 1), clk, sink, Options{})
+	e.RequestSnapshot()
+	e.RequestSnapshot()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	clk.done = finished
+	go func() { done <- e.Run(ctx); close(finished) }()
+	sink.waitFor(t, 2)
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := len(sink.of("snapshot")); n != 2 {
+		t.Fatalf("%d snapshots, want initial + one coalesced request", n)
+	}
+}

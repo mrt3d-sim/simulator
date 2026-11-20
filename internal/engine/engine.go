@@ -64,6 +64,7 @@ type Engine struct {
 	log  *slog.Logger
 
 	reqs    chan request
+	snapReq chan struct{}
 	ran     atomic.Bool
 	started chan struct{}
 	done    chan struct{}
@@ -96,6 +97,7 @@ func New(w *world.World, clk Clock, sink Sink, opt Options) *Engine {
 	return &Engine{
 		w: w, clk: clk, sink: sink, opt: opt, log: log,
 		reqs:    make(chan request),
+		snapReq: make(chan struct{}, 1),
 		started: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -136,6 +138,9 @@ func (e *Engine) Run(ctx context.Context) error {
 			if stop || err != nil {
 				return err
 			}
+		case <-e.snapReq:
+			e.publishSnapshot()
+			e.nextSnap = e.clk.Now().Add(e.opt.SnapshotEvery)
 		case req := <-e.reqs:
 			res := e.apply(req.cmd)
 			if e.opt.Fast && e.paused {
@@ -152,6 +157,16 @@ func (e *Engine) Run(ctx context.Context) error {
 // Started returns a channel closed once Run has published its initial snapshot; Submit is
 // accepted from then on.
 func (e *Engine) Started() <-chan struct{} { return e.started }
+
+// RequestSnapshot asks Run to publish a snapshot of the current state on its next wake-up,
+// without stepping the world; the snapshot cadence restarts from it. It never blocks, requests
+// coalesce, and a request made before Run starts is served right after the initial snapshot.
+func (e *Engine) RequestSnapshot() {
+	select {
+	case e.snapReq <- struct{}{}:
+	default:
+	}
+}
 
 // Submit applies cmd between ticks and returns its result. An accepted command's delta is
 // published before Submit returns. It returns ErrNotRunning when Run is not running, and the
