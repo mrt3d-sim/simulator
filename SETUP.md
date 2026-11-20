@@ -7,7 +7,8 @@ this repo alone.
 
 1. Install Homebrew, then `brew install go gh git` (Go 1.27 or newer, see `go.mod`).
 2. Clone as siblings: `mkdir -p ~/code/mrt3d-sim && cd ~/code/mrt3d-sim && gh repo clone mrt3d-sim/platform && gh repo clone mrt3d-sim/simulator`.
-3. `cd simulator && cp .env.example .env` (names only; fill values locally, never commit `.env`).
+3. `.env.example` lists the environment variable names. Nothing loads a `.env` file: export the
+   variables you need in your shell (never commit values).
 4. `go test ./...` runs the unit tests (needs `../platform` for contract schemas).
 5. `go run ./cmd/simulator --stdout` prints NDJSON events; no RabbitMQ needed. Add `--fast --until 07:10:00 --start 07:00:00` for a short run.
 6. With RabbitMQ: `docker compose up -d --wait rabbitmq` in `../platform`, set the broker URL env variable
