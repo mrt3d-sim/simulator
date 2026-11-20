@@ -21,14 +21,16 @@ ADRs [0002](../platform/docs/decisions/0002-server-side-simulation.md),
 
 ## Commands
 
-All planned — Phase 1 (no product code exists yet):
-
 - `go build ./...` build
-- `go test ./...` unit tests
+- `go test ./...` unit tests (`SIM_REQUIRE_PLATFORM=1` fails instead of skipping without `../platform`)
+- `go test -tags integration ./...` broker tests; `docker compose up -d --wait rabbitmq` in `../platform`, `AMQP_URL` exported in the shell
+- `go test -coverprofile=coverage.out ./internal/world/ && go tool cover -func=coverage.out | tail -1` coverage gate, at least 70 %
 - `go vet ./... && gofmt -l .` lint
 - `go run ./cmd/simulator --seed 42` run against RabbitMQ
 - `go run ./cmd/simulator --stdout` standalone mock mode, NDJSON events to stdout, no RabbitMQ
-- `go run ./cmd/simulator --record events.ndjson` record mode, writes the shared fixture
+- `go run ./cmd/simulator --record events.ndjson` record mode; add `--fast --script testdata/plat06-script.json` for the shared fixture
+- `go run ./cmd/validate FILE` validate an NDJSON file against the contract
+- `bash scripts/gen-contracts.sh` / `bash scripts/check-contracts-drift.sh` regenerate / check generated types
 - `bash ../platform/scripts/check-secrets.sh .` before every commit
 
 ## Contracts
