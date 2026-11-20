@@ -51,7 +51,7 @@ type Options struct {
 	Script []ScriptEntry
 	// Fast makes Run return once the world is paused (end of day), after a final snapshot.
 	Fast bool
-	// Logger receives sink errors and catch-up drops; nil discards.
+	// Logger receives accepted commands, sink errors and catch-up drops; nil discards.
 	Logger *slog.Logger
 }
 
@@ -291,6 +291,9 @@ func (e *Engine) apply(cmd contracts.Command) world.Result {
 		e.publishDelta(*res.Delta)
 	}
 	c := e.w.Clock()
+	if res.Ack != nil {
+		e.logAccepted(res.Ack, c)
+	}
 	rebuilt := res.Ack != nil && (res.Ack.Command == contracts.CommandNameJump ||
 		res.Ack.Command == contracts.CommandNameReset || res.Ack.Command == contracts.CommandNameSetDayType)
 	now := e.clk.Now()
@@ -303,6 +306,20 @@ func (e *Engine) apply(cmd contracts.Command) world.Result {
 	}
 	e.mult, e.paused = c.Multiplier, c.Paused
 	return res
+}
+
+// logAccepted logs an accepted command by name and seq; a reset also logs the new seed, day
+// type, sim time and multiplier. Nothing else from the payload is logged.
+func (e *Engine) logAccepted(ack *contracts.CommandAck, c contracts.Clock) {
+	attrs := []any{"command", string(ack.Command)}
+	if ack.Seq != nil {
+		attrs = append(attrs, "seq", *ack.Seq)
+	}
+	if ack.Command == contracts.CommandNameReset {
+		attrs = append(attrs, "seed", c.Seed, "day_type", string(c.DayType),
+			"sim_time", e.w.Now().String(), "multiplier", c.Multiplier)
+	}
+	e.log.Info("command accepted", attrs...)
 }
 
 func (e *Engine) publishSnapshot() {

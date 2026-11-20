@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -748,5 +749,60 @@ func TestRequestSnapshotBeforeRunCoalesces(t *testing.T) {
 	}
 	if n := len(sink.of("snapshot")); n != 2 {
 		t.Fatalf("%d snapshots, want initial + one coalesced request", n)
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestAcceptedCommandsLogged(t *testing.T) {
+	var logs syncBuf
+	h := startFake(t, "07:00:00", 1, Options{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+	pause := h.submit(t, cmdJSON("pause", ""))
+	reset := h.submit(t, cmdJSON("reset", `"seed":7,"day_type":"weekend_holiday","time":"09:00:00","multiplier":5`))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if r, err := h.eng.Submit(ctx, mustCmd(t, cmdJSON("set_speed", `"multiplier":99`))); err != nil || r.Reject == nil {
+		t.Fatalf("set_speed 99: %+v %v", r, err)
+	}
+
+	var got []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if m["msg"] == "command accepted" {
+			delete(m, "time")
+			got = append(got, m)
+		}
+	}
+	want := []map[string]any{
+		{"level": "INFO", "msg": "command accepted", "command": "pause", "seq": float64(*pause.Ack.Seq)},
+		{"level": "INFO", "msg": "command accepted", "command": "reset", "seq": float64(*reset.Ack.Seq),
+			"seed": float64(7), "day_type": "weekend_holiday", "sim_time": "09:00:00", "multiplier": float64(5)},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("accepted command logs\n got %v\nwant %v", got, want)
+	}
+	if strings.Contains(logs.String(), corr) {
+		t.Fatalf("log carries the correlation_id: %s", logs.String())
 	}
 }
