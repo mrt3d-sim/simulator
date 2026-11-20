@@ -3,12 +3,15 @@
 Concept/demo — not an official MRT Jakarta product; data simulated.
 
 Full-stack setup: [../platform/docs/SETUP-MACBOOK.md](../platform/docs/SETUP-MACBOOK.md). This file covers
-this repo alone. Any sibling folder works; `~/code/mrt3d-sim/` is the recommended default.
+this repo alone.
 
-1. Install Homebrew, then `brew install go gh git` (Go version pinned in Phase 1 via `go.mod`).
-2. Clone into the sibling folder (any works): `mkdir -p ~/code/mrt3d-sim && cd ~/code/mrt3d-sim && gh repo clone mrt3d-sim/platform && gh repo clone mrt3d-sim/simulator`.
+1. Install Homebrew, then `brew install go gh git` (Go 1.27 or newer, see `go.mod`).
+2. Clone as siblings: `mkdir -p ~/code/mrt3d-sim && cd ~/code/mrt3d-sim && gh repo clone mrt3d-sim/platform && gh repo clone mrt3d-sim/simulator`.
 3. `cd simulator && cp .env.example .env` (names only; fill values locally, never commit `.env`).
-4. Planned, Phase 1: `go test ./...`, then `go run ./cmd/simulator --stdout` (no RabbitMQ needed).
-5. With the full stack, RabbitMQ is started by `make up` in platform.
+4. `go test ./...` runs the unit tests (needs `../platform` for contract schemas).
+5. `go run ./cmd/simulator --stdout` prints NDJSON events; no RabbitMQ needed. Add `--fast --until 07:10:00 --start 07:00:00` for a short run.
+6. With RabbitMQ: `docker compose up -d --wait rabbitmq` in `../platform`, set the broker URL env variable
+   in your shell, run `go run ./cmd/simulator`; `go test -tags integration ./...` runs the broker tests.
+7. Docker image: `docker build -t mrt3d-simulator .` (needs Docker Desktop).
 
-Currently there is no product code, so steps 4 and 5 do not work yet.
+Never commit credentials. Run `bash ../platform/scripts/check-secrets.sh .` before every commit.
