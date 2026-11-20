@@ -31,15 +31,16 @@ Messages are defined contract-first in `../platform/contracts` (AsyncAPI + OpenA
 | `--day-type` | `SIM_DAY_TYPE` | weekday | `weekday` or `weekend_holiday` |
 | `--start` | `SIM_START_TIME` | 05:00:00 | start time, 05:00:00 to 23:59:59 |
 | `--multiplier` | `SIM_MULTIPLIER` | 1 | speed 1 to 60 |
-| `--stdout` | | off | stdout mode; exclusive with `--record` |
-| `--record` | | | record mode, file path |
+| `--stdout` | | off | stdout mode, flushed every event (every snapshot with `--fast`); exclusive with `--record` |
+| `--record` | | | record mode, file path; written only after a complete run (an interrupted `--fast` run keeps the old file and exits 1) |
 | `--fast` | | off | virtual clock, as fast as possible; needs `--stdout` or `--record` |
-| `--until` | | 23:59:59 | stop at this simulated time; needs `--fast` |
+| `--until` | | 23:59:59 | stop at this simulated time, after `--start`; needs `--fast` |
 | `--script` | | | command script JSON; needs `--fast` |
 
 Other environment names (see `.env.example`, names only): `AMQP_URL`, `EVENTS_EXCHANGE`,
-`COMMAND_QUEUE`, `HEALTH_ADDR`, `CONTRACTS_DIR`. The broker URL can carry credentials; it is never
-logged.
+`COMMAND_QUEUE`, `HEALTH_ADDR`, `CONTRACTS_DIR`. Nothing loads `.env`; export the variables in your
+shell. The broker URL can carry credentials; it is never logged. Accepted commands are logged at info
+with name and `seq` (a reset also with seed, day type, sim time and multiplier); no other payload.
 
 ## Requirements owned
 
@@ -62,18 +63,22 @@ crowd alerts.
   incidents and alerts end with `cleared_at`; pause state and multiplier are kept.
 - End of day: the world auto-pauses at 23:59:59.
 - Commands take effect immediately, between ticks, as their own delta; the ack carries that delta's `seq`.
+- A rebuild command (`jump`, `reset`, `set_day_type`) is followed at once by a snapshot with the same
+  `seq` (the cadence restarts from it): a delta cannot replace `recent_departures`, so consumers resync
+  from that snapshot. The rebuild delta never re-emits departures.
 - An unknown command name has no valid reply in the contract; it is logged and dropped.
 
 ## Fixture (PLAT-06)
 
 ```bash
 go run ./cmd/simulator --record ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson \
-  --seed 42 --day-type weekday --start 06:55:00 --until 07:25:00 --multiplier 1 --fast \
+  --seed 42 --day-type weekday --start 06:55:00 --until 07:50:00 --multiplier 1 --fast \
   --script testdata/plat06-script.json
 go run ./cmd/validate ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson
 ```
 
-Same seed, day type and commands give identical output (NFR-06).
+Same seed, day type and commands give identical output (NFR-06). The run to 07:50:00 covers the
+ESC-P2 outage (07:05 to 07:12) and crowded platforms with `alert.platform_crowded` raised and cleared.
 
 ## Testing
 

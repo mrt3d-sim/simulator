@@ -28,7 +28,8 @@ ADRs [0002](../platform/docs/decisions/0002-server-side-simulation.md),
 - `go vet ./... && gofmt -l .` lint
 - `go run ./cmd/simulator --seed 42` run against RabbitMQ
 - `go run ./cmd/simulator --stdout` standalone mock mode, NDJSON events to stdout, no RabbitMQ
-- `go run ./cmd/simulator --record events.ndjson` record mode; add `--fast --script testdata/plat06-script.json` for the shared fixture
+- `go run ./cmd/simulator --record events.ndjson` record mode
+- `go run ./cmd/simulator --record ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson --seed 42 --day-type weekday --start 06:55:00 --until 07:50:00 --multiplier 1 --fast --script testdata/plat06-script.json` the shared PLAT-06 fixture
 - `go run ./cmd/validate FILE` validate an NDJSON file against the contract
 - `bash scripts/gen-contracts.sh` / `bash scripts/check-contracts-drift.sh` regenerate / check generated types
 - `bash ../platform/scripts/check-secrets.sh .` before every commit
