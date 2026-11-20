@@ -35,7 +35,7 @@ func Consume(ctx context.Context, c *Conn, queue string, submit SubmitFunc) erro
 			c.log.Warn("command consumer setup failed, waiting for reconnect", "queue", queue, "err", err)
 			continue
 		}
-		if err := serve(ctx, c, s.ch, deliveries, submit); err != nil {
+		if err := serve(ctx, c, s, deliveries, submit); err != nil {
 			return err
 		}
 		if ctx.Err() != nil {
@@ -59,7 +59,7 @@ func subscribe(ch Channel, queue string) (<-chan amqp.Delivery, error) {
 }
 
 // serve handles deliveries until the channel closes or ctx ends (nil), or submit fails (error).
-func serve(ctx context.Context, c *Conn, ch Channel, deliveries <-chan amqp.Delivery, submit SubmitFunc) error {
+func serve(ctx context.Context, c *Conn, s *session, deliveries <-chan amqp.Delivery, submit SubmitFunc) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -68,7 +68,7 @@ func serve(ctx context.Context, c *Conn, ch Channel, deliveries <-chan amqp.Deli
 			if !ok {
 				return nil
 			}
-			if err := handle(ctx, c, ch, d, submit); err != nil {
+			if err := handle(ctx, c, s, d, submit); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -78,7 +78,7 @@ func serve(ctx context.Context, c *Conn, ch Channel, deliveries <-chan amqp.Deli
 	}
 }
 
-func handle(ctx context.Context, c *Conn, ch Channel, d amqp.Delivery, submit SubmitFunc) error {
+func handle(ctx context.Context, c *Conn, s *session, d amqp.Delivery, submit SubmitFunc) error {
 	cmd, name, reason, err := command.Decode(d.Body, d.CorrelationId, d.ReplyTo)
 	if err != nil {
 		// The error text may quote body content; log only its shape.
@@ -117,15 +117,21 @@ func handle(ctx context.Context, c *Conn, ch Channel, d amqp.Delivery, submit Su
 	if err != nil {
 		return fmt.Errorf("marshal %s reply: %w", name, err)
 	}
-	pctx, cancel := context.WithTimeout(ctx, publishTimeout)
-	err = ch.PublishWithContext(pctx, "", d.ReplyTo, false, false, amqp.Publishing{
-		ContentType:   "application/json",
-		CorrelationId: d.CorrelationId,
-		Body:          body,
-	})
-	cancel()
-	if err != nil {
-		c.log.Warn("publish command reply", "command", string(name), "err", err)
+	if s.blocked.Load() {
+		// A write now could hang this goroutine (amqp091 ignores the deadline on a blocked socket);
+		// the caller times out instead.
+		c.log.Warn("command reply skipped, broker blocked", "command", string(name))
+	} else {
+		pctx, cancel := context.WithTimeout(ctx, publishTimeout)
+		err = s.ch.PublishWithContext(pctx, "", d.ReplyTo, false, false, amqp.Publishing{
+			ContentType:   "application/json",
+			CorrelationId: d.CorrelationId,
+			Body:          body,
+		})
+		cancel()
+		if err != nil {
+			c.log.Warn("publish command reply", "command", string(name), "err", err)
+		}
 	}
 	if err := d.Ack(false); err != nil {
 		c.log.Warn("ack command", "command", string(name), "err", err)

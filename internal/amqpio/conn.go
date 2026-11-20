@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -18,9 +20,13 @@ import (
 // ErrDisconnected is returned while no broker connection is up.
 var ErrDisconnected = errors.New("amqpio: broker disconnected")
 
+// errInvalidURL replaces any URL parse error: its text could quote the userinfo.
+var errInvalidURL = errors.New("invalid broker URL")
+
 const (
-	minBackoff = time.Second
-	maxBackoff = 10 * time.Second
+	minBackoff  = time.Second
+	maxBackoff  = 10 * time.Second
+	dialTimeout = 3 * time.Second
 )
 
 // Channel is the part of *amqp.Channel the publisher and consumer use.
@@ -32,11 +38,13 @@ type Channel interface {
 	PublishWithContext(ctx context.Context, exchange, key string, mandatory, immediate bool, msg amqp.Publishing) error
 }
 
-// session is one live connection and its channel. closed is closed when either goes down.
+// session is one live connection and its channel. closed is closed when either goes down;
+// blocked is true while the broker throttles the connection (connection.blocked).
 type session struct {
-	ch     Channel
-	closed <-chan struct{}
-	close  func()
+	ch      Channel
+	closed  <-chan struct{}
+	close   func()
+	blocked atomic.Bool
 }
 
 // Conn keeps one broker connection up in the background, re-dialing with backoff after a loss.
@@ -131,7 +139,7 @@ func (c *Conn) loop() {
 			delay = min(2*delay, c.max)
 			continue
 		}
-		delay = c.min
+		upAt := time.Now()
 		c.mu.Lock()
 		c.cur = s
 		c.gen++
@@ -153,7 +161,19 @@ func (c *Conn) loop() {
 		}
 		c.clear()
 		s.close()
-		c.log.Warn("broker connection lost, reconnecting")
+		if time.Since(upAt) >= c.max {
+			delay = c.min
+			c.log.Warn("broker connection lost, reconnecting")
+			continue
+		}
+		// A session that dies right away (refused declare, access refused) keeps backing off.
+		c.log.Warn("broker connection lost, reconnecting", "retry_in", delay.String())
+		select {
+		case <-c.stop:
+			return
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, c.max)
 	}
 }
 
@@ -170,8 +190,21 @@ func (c *Conn) notify() {
 	c.changed = make(chan struct{})
 }
 
+// ValidURL reports whether rawURL is a broker URL amqp091 accepts.
+func ValidURL(rawURL string) bool {
+	_, err := amqp.ParseURI(rawURL)
+	return err == nil
+}
+
 func dialURL(rawURL string) (*session, error) {
-	conn, err := amqp.Dial(rawURL)
+	if !ValidURL(rawURL) {
+		return nil, &redactedError{msg: "amqp dial amqp://redacted: " + errInvalidURL.Error(), err: errInvalidURL}
+	}
+	conn, err := amqp.DialConfig(rawURL, amqp.Config{
+		Heartbeat: 10 * time.Second,
+		Locale:    "en_US",
+		Dial:      amqp.DefaultDial(dialTimeout),
+	})
 	if err != nil {
 		return nil, redactErr(rawURL, err)
 	}
@@ -190,7 +223,14 @@ func dialURL(rawURL string) (*session, error) {
 		}
 		close(closed)
 	}()
-	return &session{ch: ch, closed: closed, close: func() { _ = conn.Close() }}, nil
+	s := &session{ch: ch, closed: closed, close: func() { _ = conn.Close() }}
+	blocked := conn.NotifyBlocked(make(chan amqp.Blocking, 4))
+	go func() {
+		for b := range blocked {
+			s.blocked.Store(b.Active)
+		}
+	}()
+	return s, nil
 }
 
 // redact returns rawURL without userinfo.
@@ -218,6 +258,7 @@ func redactErr(rawURL string, err error) error {
 	safe := redact(rawURL)
 	if rawURL != "" {
 		msg = strings.ReplaceAll(msg, rawURL, safe)
+		msg = strings.ReplaceAll(msg, quoteInner(rawURL), safe)
 	}
 	if u, perr := url.Parse(rawURL); perr == nil && u.User != nil {
 		info := u.User.String()
@@ -231,8 +272,15 @@ func redactErr(rawURL string, err error) error {
 		for _, s := range parts {
 			if s != "" {
 				msg = strings.ReplaceAll(msg, s, "xxxxx")
+				msg = strings.ReplaceAll(msg, quoteInner(s), "xxxxx")
 			}
 		}
 	}
 	return &redactedError{msg: "amqp dial " + safe + ": " + msg, err: err}
+}
+
+// quoteInner is s as it appears inside a %q-formatted string.
+func quoteInner(s string) string {
+	q := strconv.Quote(s)
+	return q[1 : len(q)-1]
 }
