@@ -15,7 +15,8 @@ simulator  <-commands-  RabbitMQ (command queue, request-reply ack / reject)  <-
 
 The simulator is the single owner of live state (ADR 0005), so the 3D viewer and the 2D dashboard
 agree by construction. It has no UI and no public API; only a health endpoint (`/healthz`).
-Messages are defined contract-first in `../platform/contracts` (AsyncAPI + OpenAPI).
+Messages are defined contract-first in `../platform/contracts` (AsyncAPI + OpenAPI), in the private
+companion repo `platform` (members only).
 
 ## Modes and flags
 
@@ -70,6 +71,9 @@ crowd alerts.
 
 ## Fixture (PLAT-06)
 
+The shared fixture lives in the private companion repo `platform` (members only), cloned as
+`../platform`.
+
 ```bash
 go run ./cmd/simulator --record ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson \
   --seed 42 --day-type weekday --start 06:55:00 --until 07:50:00 --multiplier 1 --fast \
@@ -82,7 +86,8 @@ ESC-P2 outage (07:05 to 07:12) and crowded platforms with `alert.platform_crowde
 
 ## Testing
 
-- Unit: `go test ./...`. With `SIM_REQUIRE_PLATFORM=1` a missing `../platform` fails instead of skipping.
+- Unit: `go test ./...` (contract schemas come from the private companion repo `platform`, members
+  only, at `../platform`). With `SIM_REQUIRE_PLATFORM=1` a missing `../platform` fails instead of skipping.
 - Integration: `docker compose up -d --wait rabbitmq` in `../platform`, export the broker URL env
   variable in your shell, then `go test -tags integration ./...`.
 - Coverage gate (CI): at least 70 % on `internal/world`.
@@ -97,6 +102,7 @@ Public only: the station page on jakartamrt.co.id (timetable, facilities) and th
 ## Links
 
 - Requirements: [PRD](../platform/docs/PRD.md); [Architecture](../platform/docs/ARCHITECTURE.md)
+  (private companion repo `platform`, members only)
 - Setup: [SETUP.md](SETUP.md), [CLAUDE.md](CLAUDE.md)
 
 ## Licence

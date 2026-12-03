@@ -2,11 +2,12 @@
 
 Concept/demo — not an official MRT Jakarta product; data simulated.
 
-Full-stack setup: [../platform/docs/SETUP-MACBOOK.md](../platform/docs/SETUP-MACBOOK.md). This file covers
-this repo alone.
+Full-stack setup: [../platform/docs/SETUP-MACBOOK.md](../platform/docs/SETUP-MACBOOK.md), in the private
+companion repo `platform` (members only). This file covers this repo alone.
 
 1. Install Homebrew, then `brew install go gh git` (Go 1.27 or newer, see `go.mod`).
 2. Clone as siblings: `mkdir -p ~/code/mrt3d-sim && cd ~/code/mrt3d-sim && gh repo clone mrt3d-sim/platform && gh repo clone mrt3d-sim/simulator`.
+   Cloning `platform` needs membership; without it `go test ./...` skips the contract tests.
 3. `.env.example` lists the environment variable names. Nothing loads a `.env` file: export the
    variables you need in your shell (never commit values).
 4. `go test ./...` runs the unit tests (needs `../platform` for contract schemas).

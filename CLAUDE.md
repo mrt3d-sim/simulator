@@ -12,7 +12,8 @@ RabbitMQ and consumes commands. Single owner of live state (ADR 0005). No UI, no
 
 Go, standard library only; no web framework (NFR-16). Health endpoint on port 8081 (stdlib `net/http`).
 RabbitMQ client library is the only expected third-party dependency (decide in Phase 1).
-Docs: [PRD](../platform/docs/PRD.md), [ARCHITECTURE](../platform/docs/ARCHITECTURE.md),
+Docs (private companion repo `platform`, members only): [PRD](../platform/docs/PRD.md),
+[ARCHITECTURE](../platform/docs/ARCHITECTURE.md),
 ADRs [0002](../platform/docs/decisions/0002-server-side-simulation.md),
 [0004](../platform/docs/decisions/0004-rabbitmq-command-event-path.md),
 [0005](../platform/docs/decisions/0005-snapshot-ownership.md),
@@ -36,10 +37,11 @@ ADRs [0002](../platform/docs/decisions/0002-server-side-simulation.md),
 
 ## Contracts
 
-Contract-first (NFR-15): messages are defined in `../platform/contracts` (AsyncAPI); never invent a
-payload here. Every event and command reply must validate against it (SIM-26). Events: `delta` every
-tick, `snapshot` every 5 s wall-clock, with monotonic `seq`. Commands arrive on a RabbitMQ command
-queue as request-reply (`reply_to` + `correlation_id`), answered `ack` or `reject` with a reason key.
+Contract-first (NFR-15): messages are defined in `../platform/contracts` (AsyncAPI, private companion
+repo `platform`, members only); never invent a payload here. Every event and command reply must
+validate against it (SIM-26). Events: `delta` every tick, `snapshot` every 5 s wall-clock, with
+monotonic `seq`. Commands arrive on a RabbitMQ command queue as request-reply (`reply_to` +
+`correlation_id`), answered `ack` or `reject` with a reason key.
 Alerts carry message key, params, severity, never sentences (SIM-19).
 
 ## Mock / standalone mode
@@ -57,7 +59,7 @@ output (NFR-06).
 - All randomness derives from the logged seed (SIM-23).
 - Conventional Commits, one logical change per commit, no `Co-Authored-By`.
 - Run `bash ../platform/scripts/check-secrets.sh .` before every commit; push to `main`.
-- Never create a public repo or deploy.
+- Public repo; no deploy, no hosting. `platform` stays a private companion repo (members only).
 
 ## Requirements
 
@@ -94,6 +96,6 @@ Phase 1 unless noted. Full text in [PRD](../platform/docs/PRD.md).
 - SIM-29 line mode, 13 stations (Phase 3)
 
 NFRs: NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-07 incident propagation, NFR-08 control
-responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 private
-only, NFR-15 contract-first, NFR-16 one framework, Go only in simulator and api, NFR-17 standalone
+responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 public, no
+hosting, NFR-15 contract-first, NFR-16 one framework, Go only in simulator and api, NFR-17 standalone
 repo with README, NFR-18 CI lint, tests and check-secrets.
