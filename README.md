@@ -98,3 +98,8 @@ Public only: the station page on jakartamrt.co.id (timetable, facilities) and th
 
 - Requirements: [PRD](../platform/docs/PRD.md); [Architecture](../platform/docs/ARCHITECTURE.md)
 - Setup: [SETUP.md](SETUP.md), [CLAUDE.md](CLAUDE.md)
+
+## Licence
+
+Public repo; no deploy, no hosting. Code: MIT ([LICENSE](LICENSE)). Docs and Markdown: CC BY 4.0
+([LICENSE-docs](LICENSE-docs)). Third-party sources keep their own licence.
