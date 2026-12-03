@@ -41,4 +41,6 @@ jobs:
           go tool cover -func=coverage.out | awk '/^total:/ {sub("%","",$3); if ($3+0 < 70) {print "coverage " $3 "% < 70%"; exit 1} else print "coverage " $3 "%"}'
       - name: check-secrets
         working-directory: simulator
+        env:
+          CHECK_SECRETS_EXTRA: ${{ secrets.CHECK_SECRETS_EXTRA }}
         run: bash ../platform/scripts/check-secrets.sh .
