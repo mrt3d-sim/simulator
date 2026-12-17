@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -323,6 +325,9 @@ func TestPLAT06_FixtureScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	validateLines(t, string(b))
+	if got := clockModes(string(b)); len(got) != 1 || !got["recording"] {
+		t.Fatalf("clock modes %v, want only recording, also after script commands", got)
+	}
 
 	type event struct {
 		Type    string `json:"type"`
@@ -449,7 +454,9 @@ func TestSIM24_LiveStdoutFlushesDeltas(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	out := &lineWatch{want: `"type":"delta"`, seen: make(chan struct{})}
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"--stdout", "--multiplier", "60"}, env(nil), out, io.Discard) }()
+	go func() {
+		done <- run(ctx, []string{"--stdout", "--start", "07:00:00", "--multiplier", "60"}, env(nil), out, io.Discard)
+	}()
 	select {
 	case <-out.seen:
 	case <-time.After(2 * time.Second):
@@ -491,5 +498,70 @@ func TestFastStartAtDayEndIsUsageError(t *testing.T) {
 		if code != exitUsage || !strings.Contains(stderr, "--until") || !strings.Contains(stderr, "--start") {
 			t.Errorf("%v: exit %d stderr %q, want %d naming --until and --start", args, code, stderr, exitUsage)
 		}
+	}
+}
+
+var modeRE = regexp.MustCompile(`"mode":"([a-z]+)"`)
+
+func clockModes(ndjson string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range modeRE.FindAllStringSubmatch(ndjson, -1) {
+		out[m[1]] = true
+	}
+	return out
+}
+
+// Decision 111: real time unless a start is given; recordings and fast runs never read the clock.
+func TestClockModeFromOptions(t *testing.T) {
+	compose := map[string]string{"SIM_DAY_TYPE": "weekday", "SIM_MULTIPLIER": "5"}
+	started := map[string]string{"SIM_DAY_TYPE": "weekday", "SIM_START_TIME": "07:00:00"}
+	rec := filepath.Join(t.TempDir(), "x.ndjson")
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+
+		start string
+	}{
+		{"default", compose, []string{"--stdout"}, "realtime", ""},
+		{"start flag", compose, []string{"--stdout", "--start", "07:00:00"}, "simulated", "07:00:00"},
+		{"start env", started, []string{"--stdout"}, "simulated", "07:00:00"},
+		{"fast", nil, []string{"--stdout", "--fast", "--until", "05:00:05"}, "simulated", "05:00:00"},
+		{"record", nil, []string{"--record", rec, "--fast", "--until", "05:00:05"}, "recording", "05:00:00"},
+		{"record live", nil, []string{"--record", rec}, "recording", "05:00:00"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if !slices.Contains(tc.args, "--fast") {
+				cancel()
+			}
+			var out, errb bytes.Buffer
+			if code := run(ctx, tc.args, env(tc.env), &out, &errb); code != 0 {
+				t.Fatalf("exit %d: %s", code, errb.String())
+			}
+			events := out.String()
+			if tc.args[0] == "--record" {
+				b, err := os.ReadFile(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				events = string(b)
+			}
+			if got := clockModes(events); len(got) != 1 || !got[tc.want] {
+				t.Fatalf("clock modes %v, want %s", got, tc.want)
+			}
+			if !strings.Contains(errb.String(), `"clock":"`+tc.want+`"`) {
+				t.Errorf("start log lacks the clock mode: %s", errb.String())
+			}
+			if tc.want == "realtime" && !strings.Contains(events, `"multiplier":1,`) {
+				t.Errorf("real time not at 1x: %s", events)
+			}
+			if tc.start != "" && !strings.Contains(events, `"sim_time":"`+tc.start+`"`) {
+				t.Errorf("no event at start %s: %.300s", tc.start, events)
+			}
+		})
 	}
 }

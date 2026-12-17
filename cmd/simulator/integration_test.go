@@ -350,6 +350,8 @@ func TestSIM22_EachCommandOneReply(t *testing.T) {
 		{"inject_incident", `"incident":{"type":"facility_out_of_service","facility_id":"` + fac + `"}`, "ack", ""},
 		{"clear_incident", "", "ack", ""},
 		{"reset", `"seed":1,"day_type":"weekday","time":"06:00:00","multiplier":1`, "ack", ""},
+		{"return_to_realtime", ``, "ack", ""},
+		{"return_to_realtime", ``, "ack", ""},
 		{"set_speed", `"multiplier":99`, "reject", "speed_out_of_range"},
 	}
 	for _, tc := range cases {

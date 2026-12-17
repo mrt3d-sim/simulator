@@ -52,12 +52,25 @@ type options struct {
 	seed       int64
 	dayType    contracts.DayType
 	start      simtime.T
+	realtime   bool
 	multiplier int
 	stdout     bool
 	record     string
 	fast       bool
 	until      simtime.T
 	script     string
+}
+
+// clockMode follows decision 111: real time unless a start was given; recordings and fast runs
+// never read the wall clock.
+func (o options) clockMode() contracts.ClockMode {
+	switch {
+	case o.record != "":
+		return contracts.Recording
+	case o.realtime:
+		return contracts.Realtime
+	}
+	return contracts.Simulated
 }
 
 func (o options) mode() string {
@@ -83,9 +96,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	var (
 		o       options
 		seedS   = fs.String("seed", envOr(getenv, "SIM_SEED", "42"), "random seed (env SIM_SEED)")
-		dayS    = fs.String("day-type", envOr(getenv, "SIM_DAY_TYPE", "weekday"), "weekday or weekend_holiday (env SIM_DAY_TYPE)")
-		startS  = fs.String("start", envOr(getenv, "SIM_START_TIME", "05:00:00"), "start time 05:00:00-23:59:59 (env SIM_START_TIME)")
-		multS   = fs.String("multiplier", envOr(getenv, "SIM_MULTIPLIER", "1"), "speed multiplier 1-60 (env SIM_MULTIPLIER)")
+		dayS    = fs.String("day-type", envOr(getenv, "SIM_DAY_TYPE", "weekday"), "weekday or weekend_holiday; real time takes it from the date (env SIM_DAY_TYPE)")
+		startS  = fs.String("start", getenv("SIM_START_TIME"), "start a simulated run at 05:00:00-23:59:59 (env SIM_START_TIME; default real time, 05:00:00 with --fast or --record)")
+		multS   = fs.String("multiplier", envOr(getenv, "SIM_MULTIPLIER", "1"), "speed multiplier 1-60; real time is always 1 (env SIM_MULTIPLIER)")
 		untilS  = fs.String("until", "", "stop after this simulated time; only with --fast (default 23:59:59)")
 		scriptS = fs.String("script", "", "command script JSON; only with --fast")
 		recordS = fs.String("record", "", "write NDJSON events to this file")
@@ -105,6 +118,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 			return fmt.Sprintf("--%s (%s)", flagName, envName)
 		}
 		return "--" + flagName
+	}
+	if *startS == "" && !explicit["start"] {
+		o.realtime = !*fastB && *recordS == ""
+		*startS = simtime.DayStart.String()
 	}
 	var err error
 	if o.seed, err = strconv.ParseInt(*seedS, 10, 64); err != nil || o.seed < 0 {
@@ -164,14 +181,25 @@ func buildWorld(o options) (*world.World, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load facilities: %w", err)
 	}
-	w, err := world.New(world.Params{
+	p := world.Params{
 		Seed: o.seed, DayType: o.dayType, Start: o.start, Multiplier: o.multiplier,
-		A: a, Timetables: tts, Facilities: fs,
-	})
+		A: a, Timetables: tts, Facilities: fs, Mode: o.clockMode(),
+	}
+	if !o.fast && o.record == "" {
+		p.WallClock = time.Now
+	}
+	w, err := world.New(p)
 	if err != nil {
 		return nil, fmt.Errorf("create world: %w", err)
 	}
 	return w, nil
+}
+
+// startAttrs logs the world as started: real time overrides the configured start, day type and speed.
+func startAttrs(o options, w *world.World) []any {
+	c := w.Clock()
+	return []any{"seed", c.Seed, "day_type", string(c.DayType), "start", w.Now().String(),
+		"multiplier", c.Multiplier, "clock", string(o.clockMode()), "mode", o.mode()}
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -235,8 +263,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if o.fast {
 		clk = engine.NewVirtualClock(time.Now())
 	}
-	log.Info("start", "seed", o.seed, "day_type", string(o.dayType), "start", o.start.String(),
-		"multiplier", o.multiplier, "mode", o.mode())
+	log.Info("start", startAttrs(o, w)...)
 	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, Logger: log})
 	runErr := eng.Run(ctx)
 	if runErr == nil && o.fast && ctx.Err() != nil && w.Now() < o.until {
@@ -280,9 +307,8 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- srv.Serve(ln) }()
 
-	log.Info("start", "seed", o.seed, "day_type", string(o.dayType), "start", o.start.String(),
-		"multiplier", o.multiplier, "mode", o.mode(), "exchange", exchange, "queue", queue,
-		"health_addr", ln.Addr().String())
+	log.Info("start", append(startAttrs(o, w), "exchange", exchange, "queue", queue,
+		"health_addr", ln.Addr().String())...)
 	conn := amqpio.NewConn(amqpURL, log)
 	pub := amqpio.NewPublisher(conn, exchange)
 	eng := engine.New(w, engine.RealClock{}, quietSink{pub}, engine.Options{Logger: log})
