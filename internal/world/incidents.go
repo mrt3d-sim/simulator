@@ -73,7 +73,20 @@ func (w *World) delayTarget(train *contracts.TrainId) (int, contracts.ReasonKey)
 	return -1, contracts.ReasonKeyNoUpcomingDeparture
 }
 
-// injectTrainDelay delays a departure (SIM-17); the incident ends when the train departs.
+// delayPassesDayEnd reports whether delaying departure idx leaves any departure after DayEnd
+// (decision 112). It runs the trains to DayEnd on a copy, so active delays and trains held at the
+// track gate count.
+func (w *World) delayPassesDayEnd(idx, delayS int) bool {
+	probe := World{p: w.p, runs: slices.Clone(w.runs), lo: w.lo, hi: w.hi, cur: state{time: w.cur.time}}
+	probe.setDelay(idx, delayS)
+	for t := w.cur.time + 1; t <= simtime.DayEnd; t++ {
+		probe.advanceTrains(t)
+	}
+	return slices.ContainsFunc(probe.runs, func(r run) bool { return !r.departed })
+}
+
+// injectTrainDelay delays a departure (SIM-17); the incident ends when the train departs. A delay
+// that would push any departure past DayEnd is rejected, never capped.
 func (w *World) injectTrainDelay(spec contracts.TrainDelaySpec) (string, contracts.Delta, contracts.ReasonKey) {
 	if spec.DelayMinutes < minDelayMinutes || spec.DelayMinutes > maxDelayMinutes {
 		return "", contracts.Delta{}, contracts.ReasonKeyInvalidRequest
@@ -86,6 +99,9 @@ func (w *World) injectTrainDelay(spec contracts.TrainDelaySpec) (string, contrac
 		if j == idx {
 			return "", contracts.Delta{}, contracts.ReasonKeyIncidentAlreadyActive
 		}
+	}
+	if w.delayPassesDayEnd(idx, spec.DelayMinutes*60) {
+		return "", contracts.Delta{}, contracts.ReasonKeyDelayPastServiceEnd
 	}
 	id := w.newIncidentID()
 	w.delayRun[id] = idx
