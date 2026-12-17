@@ -447,6 +447,7 @@ func (e ReadinessCheck) Valid() bool {
 // Defines values for ReasonKey.
 const (
 	ReasonKeyBrokerUnavailable     ReasonKey = "broker_unavailable"
+	ReasonKeyDelayPastServiceEnd   ReasonKey = "delay_past_service_end"
 	ReasonKeyIncidentAlreadyActive ReasonKey = "incident_already_active"
 	ReasonKeyInternalError         ReasonKey = "internal_error"
 	ReasonKeyInvalidRequest        ReasonKey = "invalid_request"
@@ -466,6 +467,8 @@ const (
 func (e ReasonKey) Valid() bool {
 	switch e {
 	case ReasonKeyBrokerUnavailable:
+		return true
+	case ReasonKeyDelayPastServiceEnd:
 		return true
 	case ReasonKeyIncidentAlreadyActive:
 		return true
@@ -783,7 +786,7 @@ type CommandReject struct {
 	// CorrelationId Command correlation id; equals the AMQP `correlation_id` property.
 	CorrelationId CorrelationId `json:"correlation_id"`
 
-	// Reason Stable error / reject reason key (API-07, API-08, API-11, SIM-22).
+	// Reason Stable error / reject reason key (API-07, API-08, API-11, SIM-22). Keys may be added in any version; clients show a generic rejection for a key they do not know.
 	Reason ReasonKey           `json:"reason"`
 	Status CommandRejectStatus `json:"status"`
 }
@@ -865,7 +868,7 @@ type ErrorBody struct {
 	// Message English, developer-facing; never shown in a UI.
 	Message string `json:"message"`
 
-	// Reason Stable error / reject reason key (API-07, API-08, API-11, SIM-22).
+	// Reason Stable error / reject reason key (API-07, API-08, API-11, SIM-22). Keys may be added in any version; clients show a generic rejection for a key they do not know.
 	Reason ReasonKey `json:"reason"`
 }
 
@@ -1062,7 +1065,7 @@ type ReadinessStatus string
 // ReadinessCheck defines model for ReadinessCheck.
 type ReadinessCheck string
 
-// ReasonKey Stable error / reject reason key (API-07, API-08, API-11, SIM-22).
+// ReasonKey Stable error / reject reason key (API-07, API-08, API-11, SIM-22). Keys may be added in any version; clients show a generic rejection for a key they do not know.
 type ReasonKey string
 
 // ResetCommand Rebuild the simulated world from `seed` at `time`, clear incidents and alerts, unpause (PLAT-07).
