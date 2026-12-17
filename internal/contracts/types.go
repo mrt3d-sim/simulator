@@ -87,6 +87,27 @@ func (e ClearIncidentCommandCommand) Valid() bool {
 	}
 }
 
+// Defines values for ClockMode.
+const (
+	Realtime  ClockMode = "realtime"
+	Recording ClockMode = "recording"
+	Simulated ClockMode = "simulated"
+)
+
+// Valid indicates whether the value is a known member of the ClockMode enum.
+func (e ClockMode) Valid() bool {
+	switch e {
+	case Realtime:
+		return true
+	case Recording:
+		return true
+	case Simulated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CommandAckStatus.
 const (
 	CommandAckStatusAck CommandAckStatus = "ack"
@@ -104,14 +125,15 @@ func (e CommandAckStatus) Valid() bool {
 
 // Defines values for CommandName.
 const (
-	CommandNameClearIncident  CommandName = "clear_incident"
-	CommandNameInjectIncident CommandName = "inject_incident"
-	CommandNameJump           CommandName = "jump"
-	CommandNamePause          CommandName = "pause"
-	CommandNameReset          CommandName = "reset"
-	CommandNameResume         CommandName = "resume"
-	CommandNameSetDayType     CommandName = "set_day_type"
-	CommandNameSetSpeed       CommandName = "set_speed"
+	CommandNameClearIncident    CommandName = "clear_incident"
+	CommandNameInjectIncident   CommandName = "inject_incident"
+	CommandNameJump             CommandName = "jump"
+	CommandNamePause            CommandName = "pause"
+	CommandNameReset            CommandName = "reset"
+	CommandNameResume           CommandName = "resume"
+	CommandNameReturnToRealtime CommandName = "return_to_realtime"
+	CommandNameSetDayType       CommandName = "set_day_type"
+	CommandNameSetSpeed         CommandName = "set_speed"
 )
 
 // Valid indicates whether the value is a known member of the CommandName enum.
@@ -128,6 +150,8 @@ func (e CommandName) Valid() bool {
 	case CommandNameReset:
 		return true
 	case CommandNameResume:
+		return true
+	case CommandNameReturnToRealtime:
 		return true
 	case CommandNameSetDayType:
 		return true
@@ -504,6 +528,21 @@ func (e ResumeCommandCommand) Valid() bool {
 	}
 }
 
+// Defines values for ReturnToRealtimeCommandCommand.
+const (
+	ReturnToRealtimeCommandCommandReturnToRealtime ReturnToRealtimeCommandCommand = "return_to_realtime"
+)
+
+// Valid indicates whether the value is a known member of the ReturnToRealtimeCommandCommand enum.
+func (e ReturnToRealtimeCommandCommand) Valid() bool {
+	switch e {
+	case ReturnToRealtimeCommandCommandReturnToRealtime:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetDayTypeCommandCommand.
 const (
 	SetDayTypeCommandCommandSetDayType SetDayTypeCommandCommand = "set_day_type"
@@ -697,6 +736,9 @@ type Clock struct {
 	// DayType Simulated day type (SIM-05).
 	DayType DayType `json:"day_type"`
 
+	// Mode Absent from producers older than contract 0.1.1; read absent as `simulated`, or as `recording` when the client itself replays a fixture.
+	Mode *ClockMode `json:"mode,omitempty"`
+
 	// Multiplier Simulation speed multiplier (SIM-02).
 	Multiplier Multiplier `json:"multiplier"`
 	Paused     bool       `json:"paused"`
@@ -704,6 +746,9 @@ type Clock struct {
 	// Seed Random seed of the simulated world (SIM-23).
 	Seed Seed `json:"seed"`
 }
+
+// ClockMode What drives the simulated clock. `realtime`: `sim_time` follows the simulator host's current time in WIB (Asia/Jakarta, whatever the host timezone), `multiplier` is 1, `paused` is false and `day_type` comes from the date; outside operating hours the station is closed (no trains, no `next_departure`). `simulated`: a demo run, entered from `realtime` by `pause`, `jump`, `set_day_type`, `reset` or a `set_speed` above 1, and left only by `return_to_realtime` (`resume` or 1x alone do not return). `recording`: a recorded stream; no control applies. Pause is not a mode: read `paused`.
+type ClockMode string
 
 // Command Simulator command (RabbitMQ message body).
 type Command struct {
@@ -1068,6 +1113,17 @@ type ResumeCommand struct {
 
 // ResumeCommandCommand defines model for ResumeCommand.Command.
 type ResumeCommandCommand string
+
+// ReturnToRealtimeCommand Leave every demo mode and follow the current WIB time again (see `ClockMode`).
+type ReturnToRealtimeCommand struct {
+	Command ReturnToRealtimeCommandCommand `json:"command"`
+
+	// CorrelationId Command correlation id; equals the AMQP `correlation_id` property.
+	CorrelationId CorrelationId `json:"correlation_id"`
+}
+
+// ReturnToRealtimeCommandCommand defines model for ReturnToRealtimeCommand.Command.
+type ReturnToRealtimeCommandCommand string
 
 // Seed Random seed of the simulated world (SIM-23).
 type Seed = int64
@@ -1569,6 +1625,40 @@ func (t *Command) MergeResetCommand(v ResetCommand) error {
 	return err
 }
 
+// AsReturnToRealtimeCommand returns the union data inside the Command as a ReturnToRealtimeCommand
+func (t Command) AsReturnToRealtimeCommand() (ReturnToRealtimeCommand, error) {
+	var body ReturnToRealtimeCommand
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromReturnToRealtimeCommand overwrites any union data inside the Command as the provided ReturnToRealtimeCommand
+func (t *Command) FromReturnToRealtimeCommand(v ReturnToRealtimeCommand) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"command":"return_to_realtime"}`))
+	t.union = b
+	return err
+}
+
+// MergeReturnToRealtimeCommand performs a merge with any union data inside the Command, using the provided ReturnToRealtimeCommand
+func (t *Command) MergeReturnToRealtimeCommand(v ReturnToRealtimeCommand) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"command":"return_to_realtime"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t Command) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"command"`
@@ -1595,6 +1685,8 @@ func (t Command) ValueByDiscriminator() (interface{}, error) {
 		return t.AsResetCommand()
 	case "resume":
 		return t.AsResumeCommand()
+	case "return_to_realtime":
+		return t.AsReturnToRealtimeCommand()
 	case "set_day_type":
 		return t.AsSetDayTypeCommand()
 	case "set_speed":
