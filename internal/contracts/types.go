@@ -881,7 +881,7 @@ type ErrorDetail struct {
 
 // Facility defines model for Facility.
 type Facility struct {
-	// Id Facility id per PRD Conventions (C = concourse, P = platform). Numbering is an `assumption`.
+	// Id Facility id (C = street to concourse, P = concourse to platform; LFT-1 serves the platform, LFT-2 and LFT-3 the street). The pattern is wider than the registry: `listFacilities` returns the ids that exist. Numbering is an `assumption`.
 	Id    FacilityId    `json:"id"`
 	Label LocalizedText `json:"label"`
 	Level Level         `json:"level"`
@@ -891,7 +891,7 @@ type Facility struct {
 	Type   FacilityType `json:"type"`
 }
 
-// FacilityId Facility id per PRD Conventions (C = concourse, P = platform). Numbering is an `assumption`.
+// FacilityId Facility id (C = street to concourse, P = concourse to platform; LFT-1 serves the platform, LFT-2 and LFT-3 the street). The pattern is wider than the registry: `listFacilities` returns the ids that exist. Numbering is an `assumption`.
 type FacilityId = string
 
 // FacilityList defines model for FacilityList.
@@ -904,7 +904,7 @@ type FacilityList struct {
 
 // FacilityOutageSpec defines model for FacilityOutageSpec.
 type FacilityOutageSpec struct {
-	// FacilityId Facility id per PRD Conventions (C = concourse, P = platform). Numbering is an `assumption`.
+	// FacilityId Facility id (C = street to concourse, P = concourse to platform; LFT-1 serves the platform, LFT-2 and LFT-3 the street). The pattern is wider than the registry: `listFacilities` returns the ids that exist. Numbering is an `assumption`.
 	FacilityId FacilityId             `json:"facility_id"`
 	Type       FacilityOutageSpecType `json:"type"`
 }
@@ -914,7 +914,7 @@ type FacilityOutageSpecType string
 
 // FacilityState defines model for FacilityState.
 type FacilityState struct {
-	// Id Facility id per PRD Conventions (C = concourse, P = platform). Numbering is an `assumption`.
+	// Id Facility id (C = street to concourse, P = concourse to platform; LFT-1 serves the platform, LFT-2 and LFT-3 the street). The pattern is wider than the registry: `listFacilities` returns the ids that exist. Numbering is an `assumption`.
 	Id FacilityId `json:"id"`
 
 	// IncidentId Incident that put the facility out of service.
@@ -942,7 +942,7 @@ type Incident struct {
 	ClearedAt    *SimTime `json:"cleared_at,omitempty"`
 	DelayMinutes *int     `json:"delay_minutes,omitempty"`
 
-	// FacilityId Facility id per PRD Conventions (C = concourse, P = platform). Numbering is an `assumption`.
+	// FacilityId Facility id (C = street to concourse, P = concourse to platform; LFT-1 serves the platform, LFT-2 and LFT-3 the street). The pattern is wider than the registry: `listFacilities` returns the ids that exist. Numbering is an `assumption`.
 	FacilityId *FacilityId `json:"facility_id,omitempty"`
 	Id         string      `json:"id"`
 
