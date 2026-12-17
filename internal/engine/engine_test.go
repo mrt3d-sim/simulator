@@ -258,9 +258,13 @@ type harness struct {
 // startFake runs an engine on a fake clock and waits for the initial snapshot.
 func startFake(t *testing.T, start string, mult int, opt Options) *harness {
 	t.Helper()
-	clk := newFakeClock(epoch)
+	return startWorld(t, newWorld(t, start, mult), newFakeClock(epoch), opt)
+}
+
+func startWorld(t *testing.T, w *world.World, clk *fakeClock, opt Options) *harness {
+	t.Helper()
 	sink := newMemSink()
-	eng := New(newWorld(t, start, mult), clk, sink, opt)
+	eng := New(w, clk, sink, opt)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	finished := make(chan struct{})

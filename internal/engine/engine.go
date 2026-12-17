@@ -22,7 +22,7 @@ const DefaultSnapshotEvery = 5 * time.Second
 
 // maxCatchUp is the most overdue ticks run back to back on one wake-up. A loop further behind
 // (slow sink, stalled process) drops the backlog and re-bases the tick deadline at now, so a
-// stall never turns into a burst of simulated time.
+// stall never turns into a burst of simulated time. In real time the world resyncs instead.
 const maxCatchUp = 5
 
 // Event kinds passed to Sink.Publish.
@@ -72,6 +72,7 @@ type Engine struct {
 	// Run goroutine state.
 	mult     int
 	paused   bool
+	realtime bool
 	tickBase time.Time
 	tickN    int64
 	nextSnap time.Time
@@ -118,7 +119,7 @@ func (e *Engine) Run(ctx context.Context) error {
 
 	now := e.clk.Now()
 	c := e.w.Clock()
-	e.mult, e.paused = c.Multiplier, c.Paused
+	e.mult, e.paused, e.realtime = c.Multiplier, c.Paused, e.w.Realtime()
 	e.rebase(now)
 	e.publishSnapshot()
 	close(e.started)
@@ -216,8 +217,30 @@ func (e *Engine) nextTick() time.Time {
 	return e.tickBase.Add(time.Duration(e.tickN+1) * time.Second / time.Duration(e.mult))
 }
 
+// rebase restarts the tick deadlines at now. In real time the base is the start of the wall second
+// the world shows, so ticks stay on WIB seconds and a slow rebuild is caught up; Truncate also
+// strips the monotonic reading, which stops while the host sleeps.
 func (e *Engine) rebase(now time.Time) {
 	e.tickBase, e.tickN = now, 0
+	if e.realtime {
+		const day = simtime.DayEnd + 1
+		t, _ := simtime.FromWall(now)
+		lag := (t - e.w.Now() + day) % day
+		e.tickBase = now.Truncate(time.Second).Add(-time.Duration(lag) * time.Second)
+	}
+}
+
+// resync rebuilds a real-time world at the wall time: over midnight, after a gap longer than
+// maxCatchUp ticks (host sleep, stall) and after the wall clock stepped back.
+func (e *Engine) resync() {
+	from := e.w.Now()
+	e.publishDelta(e.w.Resync())
+	e.publishSnapshot()
+	now := e.clk.Now()
+	e.nextSnap = now.Add(e.opt.SnapshotEvery)
+	e.rebase(now)
+	e.log.Info("real-time resync", "from", from.String(), "sim_time", e.w.Now().String(),
+		"day_type", string(e.w.Clock().DayType))
 }
 
 // arm makes e.timer fire at the earliest pending deadline, keeping the current timer when that
@@ -240,7 +263,14 @@ func (e *Engine) arm() {
 // stop when Run should return.
 func (e *Engine) wake() (bool, error) {
 	now := e.clk.Now()
+	if e.realtime && e.nextTick().Sub(now) > maxCatchUp*time.Second {
+		e.resync()
+	}
 	for n := 0; !e.paused && !e.nextTick().After(now); n++ {
+		if e.realtime && (n == maxCatchUp || e.w.Now() == simtime.DayEnd) {
+			e.resync()
+			break
+		}
 		if n == maxCatchUp {
 			e.log.Warn("engine behind wall clock, dropping backlog", "sim_time", e.w.Now().String())
 			e.rebase(now)
@@ -282,7 +312,7 @@ func (e *Engine) runScript() error {
 
 // apply runs a command, publishes its delta and re-bases the tick deadline at now when the
 // multiplier changed, the world resumed or the command rebuilt the world (jump, reset,
-// set_day_type), so a slow rebuild never shows up as overdue ticks. A rebuild also publishes a
+// set_day_type, return_to_realtime from a demo mode), so a slow rebuild never shows up as overdue ticks. A rebuild also publishes a
 // snapshot right after its delta and restarts the snapshot cadence: a delta cannot replace
 // recent_departures, so consumers resync from that snapshot.
 func (e *Engine) apply(cmd contracts.Command) world.Result {
@@ -294,8 +324,11 @@ func (e *Engine) apply(cmd contracts.Command) world.Result {
 	if res.Ack != nil {
 		e.logAccepted(res.Ack, c)
 	}
+	wasRealtime := e.realtime
+	e.realtime = e.w.Realtime()
 	rebuilt := res.Ack != nil && (res.Ack.Command == contracts.CommandNameJump ||
-		res.Ack.Command == contracts.CommandNameReset || res.Ack.Command == contracts.CommandNameSetDayType)
+		res.Ack.Command == contracts.CommandNameReset || res.Ack.Command == contracts.CommandNameSetDayType ||
+		(res.Ack.Command == contracts.CommandNameReturnToRealtime && !wasRealtime))
 	now := e.clk.Now()
 	if rebuilt {
 		e.publishSnapshot()
