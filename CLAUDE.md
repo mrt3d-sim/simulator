@@ -27,7 +27,7 @@ ADRs [0002](../platform/docs/decisions/0002-server-side-simulation.md),
 - `go test -tags integration ./...` broker tests; `docker compose up -d --wait rabbitmq` in `../platform`, `AMQP_URL` exported in the shell
 - `go test -coverprofile=coverage.out ./internal/world/ && go tool cover -func=coverage.out | tail -1` coverage gate, at least 70 %
 - `go vet ./... && gofmt -l .` lint
-- `go run ./cmd/simulator --seed 42` run against RabbitMQ
+- `go run ./cmd/simulator --seed 42` run against RabbitMQ, in real time (WIB); `--start HH:MM:SS` for a simulated run
 - `go run ./cmd/simulator --stdout` standalone mock mode, NDJSON events to stdout, no RabbitMQ
 - `go run ./cmd/simulator --record events.ndjson` record mode
 - `go run ./cmd/simulator --record ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson --seed 42 --day-type weekday --start 06:55:00 --until 07:50:00 --multiplier 1 --fast --script testdata/plat06-script.json` the shared PLAT-06 fixture
@@ -43,6 +43,11 @@ validate against it (SIM-26). Events: `delta` every tick, `snapshot` every 5 s w
 monotonic `seq`. Commands arrive on a RabbitMQ command queue as request-reply (`reply_to` +
 `correlation_id`), answered `ack` or `reject` with a reason key.
 Alerts carry message key, params, severity, never sentences (SIM-19).
+
+## Clock modes
+
+Real time by default, `clock.mode` `realtime` / `simulated` / `recording` (decision 111); behaviour in
+README "Clock modes". Only `return_to_realtime` leaves a demo mode.
 
 ## Mock / standalone mode
 

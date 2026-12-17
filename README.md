@@ -1,7 +1,8 @@
 # simulator
 
 Headless Go simulator for the MRT Jakarta 3D station demo (Bundaran HI Bank Jakarta terminus). It
-advances a seeded world in 1 simulated-second ticks (1x to 60x), publishes `delta` and `snapshot`
+advances a seeded world in 1 simulated-second ticks, by default following the current WIB time and as a
+demo at 1x to 60x from any time of day, publishes `delta` and `snapshot`
 events, and answers control commands (speed, pause, jump, day type, incidents).
 
 > Concept/demo — not an official MRT Jakarta product; data simulated.
@@ -29,9 +30,9 @@ companion repo `platform` (members only).
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
 | `--seed` | `SIM_SEED` | 42 | random seed, logged at start (SIM-23) |
-| `--day-type` | `SIM_DAY_TYPE` | weekday | `weekday` or `weekend_holiday` |
-| `--start` | `SIM_START_TIME` | 05:00:00 | start time, 05:00:00 to 23:59:59 |
-| `--multiplier` | `SIM_MULTIPLIER` | 1 | speed 1 to 60 |
+| `--day-type` | `SIM_DAY_TYPE` | weekday | `weekday` or `weekend_holiday`; ignored in real time |
+| `--start` | `SIM_START_TIME` | real time | start a simulated run at 05:00:00 to 23:59:59 (05:00:00 with `--fast` or `--record`) |
+| `--multiplier` | `SIM_MULTIPLIER` | 1 | speed 1 to 60; ignored in real time |
 | `--stdout` | | off | stdout mode, flushed every event (every snapshot with `--fast`); exclusive with `--record` |
 | `--record` | | | record mode, file path; written only after a complete run (an interrupted `--fast` run keeps the old file and exits 1) |
 | `--fast` | | off | virtual clock, as fast as possible; needs `--stdout` or `--record` |
@@ -42,6 +43,25 @@ Other environment names (see `.env.example`, names only): `AMQP_URL`, `EVENTS_EX
 `COMMAND_QUEUE`, `HEALTH_ADDR`, `CONTRACTS_DIR`. Nothing loads `.env`; export the variables in your
 shell. The broker URL can carry credentials; it is never logged. Accepted commands are logged at info
 with name and `seq` (a reset also with seed, day type, sim time and multiplier); no other payload.
+
+## Clock modes (decision 111)
+
+Every `clock` carries `mode`:
+
+- `realtime` (default without `--start`): `sim_time` is the host's current time in WIB (fixed UTC+7,
+  whatever the host timezone), 1x, ticks on the wall second, day type from the date (Saturday and Sunday
+  `weekend_holiday`; public holidays run their weekday's timetable, `assumption` until a holiday list
+  exists).
+- `simulated`: entered by `--start`, `--fast`, or from real time by `pause`, `jump`, `set_day_type`,
+  `reset` or a `set_speed` above 1. Only `return_to_realtime` goes back: current WIB time, 1x, unpaused,
+  seed kept, incidents and alerts cleared.
+- `recording`: everything written by `--record`, also after script commands. Recordings and `--fast` runs
+  never read the wall clock, so they stay deterministic and reject `return_to_realtime`.
+
+Before 05:00:00 and after the last train the station is closed: no trains, no `next_departure`. Real time
+rolls over midnight into the new day type. Over midnight, and when the world is more than 5 s off the wall
+clock (laptop sleep, stall, clock change), it is rebuilt at the current time: a delta, then a snapshot;
+active incidents and alerts end.
 
 ## Requirements owned
 
@@ -62,9 +82,9 @@ crowd alerts.
 - "arrival": the tick the train enters `doors_open` (departure minus dwell).
 - Jump rebuilds the world from 05:00:00 with the same seed and day type up to the target time; active
   incidents and alerts end with `cleared_at`; pause state and multiplier are kept.
-- End of day: the world auto-pauses at 23:59:59.
+- End of day: a simulated world auto-pauses at 23:59:59; real time continues into the next day.
 - Commands take effect immediately, between ticks, as their own delta; the ack carries that delta's `seq`.
-- A rebuild command (`jump`, `reset`, `set_day_type`) is followed at once by a snapshot with the same
+- A rebuild command (`jump`, `reset`, `set_day_type`, `return_to_realtime` from a demo mode) is followed at once by a snapshot with the same
   `seq` (the cadence restarts from it): a delta cannot replace `recent_departures`, so consumers resync
   from that snapshot. The rebuild delta never re-emits departures.
 - An unknown command name has no valid reply in the contract; it is logged and dropped.
