@@ -86,7 +86,7 @@ Phase 1 unless noted. Full text in [PRD](../platform/docs/PRD.md).
 - SIM-14 crowded raises warning alert, clears below 85 %
 - SIM-15 facility registry from seed data
 - SIM-16 inject facility_out_of_service
-- SIM-17 inject train_delay
+- SIM-17 inject train_delay, rejected if any departure would pass 23:59:59
 - SIM-18 clear_incident
 - SIM-19 alerts are keys, never sentences
 - SIM-20 delta event every tick
@@ -99,6 +99,7 @@ Phase 1 unless noted. Full text in [PRD](../platform/docs/PRD.md).
 - SIM-27 multi-station, Dukuh Atas through station (Phase 2)
 - SIM-28 train identity across stations (Phase 2)
 - SIM-29 line mode, 13 stations (Phase 3)
+- SIM-30 real-time start in WIB by default, `clock.mode`, `return_to_realtime`
 
 NFRs: NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-07 incident propagation, NFR-08 control
 responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 public, no

@@ -65,7 +65,7 @@ active incidents and alerts end.
 
 ## Requirements owned
 
-SIM-01 to SIM-26 (Phase 1). SIM-27 to SIM-29 (multi-station, train identity, line mode) come in later
+SIM-01 to SIM-26 and SIM-30 (Phase 1). SIM-27 to SIM-29 (multi-station, train identity, line mode) come in later
 phases. Tests are named by ID, for example `TestSIM06_...`.
 
 ## Assumptions
