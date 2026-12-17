@@ -11,7 +11,7 @@
   "board_rate_pax_s": {"value": 20, "source": "assumption — boarding passengers per second per train"},
   "platform_capacity": {"value": 100, "source": "assumption — comfort capacity of one platform side queue zone; calibrated so the weekday AM peak reaches crowded as in the PRD Demo script; owner approved 100 (tune only this value, Task 5)"},
   "egress_s": {"value": 90, "source": "assumption — seconds an alighting passenger stays on the platform"},
-  "egress_penalty_per_outage": {"value": 0.25, "source": "assumption — egress_s x (1 + 0.25 x platform escalators/stairs out of service)"},
+  "egress_penalty_per_outage": {"value": 0.45, "source": "assumption — egress_s x (1 + 0.45 x platform escalators/stairs out of service); 5 platform escalators/stairs, keeps the total effect of the former 9 x 0.25; owner approved 2026-12-17 (decision 118)"},
   "stop_position_m": {"value": 150, "source": "assumption — position_m geometry, stopped at platform"},
   "approach_start_m": {"value": 900, "source": "assumption — position_m geometry, start of approach"},
   "arriving_start_m": {"value": 450, "source": "assumption — position_m geometry, start of arriving"},

@@ -42,7 +42,7 @@ func deltaIncidents(d *contracts.Delta) []contracts.Incident {
 
 func TestSIM15_SnapshotRegistry(t *testing.T) {
 	s := newWorld(t, contracts.Weekday, "07:00:00").Snapshot()
-	want := map[string]int{"ESC": 8, "STR": 7, "LFT": 1, "PSD": 2, "GATE": 2}
+	want := map[string]int{"ESC": 6, "STR": 7, "LFT": 3, "PSD": 2, "GATE": 2}
 	got := map[string]int{}
 	for _, f := range s.Facilities {
 		if f.Status != contracts.InService || f.IncidentId != nil {
@@ -84,6 +84,7 @@ func TestSIM16_FacilityOutage(t *testing.T) {
 	}
 	mustReject(t, w, injectESCP2, contracts.ReasonKeyIncidentAlreadyActive)
 	mustReject(t, w, `"command":"inject_incident","incident":{"type":"facility_out_of_service","facility_id":"ESC-X9"}`, contracts.ReasonKeyUnknownFacility)
+	mustReject(t, w, `"command":"inject_incident","incident":{"type":"facility_out_of_service","facility_id":"ESC-P3"}`, contracts.ReasonKeyUnknownFacility)
 	r = mustAck(t, w, `"command":"inject_incident","incident":{"type":"facility_out_of_service","facility_id":"LFT-1"}`)
 	if *r.Ack.IncidentId != "inc-0002" {
 		t.Fatalf("second incident id %s", *r.Ack.IncidentId)

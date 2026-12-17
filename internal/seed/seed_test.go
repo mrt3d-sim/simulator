@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,13 +69,24 @@ func TestSIM15_Registry(t *testing.T) {
 			t.Errorf("incomplete row %+v", f)
 		}
 	}
-	want := map[string]int{"ESC": 8, "STR": 7, "LFT": 1, "PSD": 2, "GATE": 2}
+	want := map[string]int{"ESC": 6, "STR": 7, "LFT": 3, "PSD": 2, "GATE": 2}
 	for k, n := range want {
 		if count[k] != n {
 			t.Errorf("%s: %d; want %d", k, count[k], n)
 		}
 	}
-	if len(fs) != 20 {
-		t.Errorf("%d facilities", len(fs))
+	var got []string
+	for _, f := range fs {
+		got = append(got, f.ID+" "+f.Level)
+	}
+	wantRows := []string{
+		"ESC-C1 concourse", "ESC-C2 concourse", "ESC-C3 concourse", "ESC-C4 concourse", "ESC-P1 platform", "ESC-P2 platform",
+		"STR-C1 concourse", "STR-C2 concourse", "STR-C3 concourse", "STR-C4 concourse",
+		"STR-P1 platform", "STR-P2 platform", "STR-P3 platform",
+		"LFT-1 platform", "LFT-2 concourse", "LFT-3 concourse",
+		"GATE-1 concourse", "GATE-2 concourse", "PSD-1 platform", "PSD-2 platform",
+	}
+	if !slices.Equal(got, wantRows) {
+		t.Errorf("registry %v; want %v", got, wantRows)
 	}
 }

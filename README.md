@@ -116,8 +116,9 @@ ESC-P2 outage (07:05 to 07:12) and crowded platforms with `alert.platform_crowde
 
 ## Data sources
 
-Public only: the station page on jakartamrt.co.id (timetable, facilities) and the Wikipedia fleet page
-(trainset count). Everything else is labelled `assumption`.
+Public only: the station page on jakartamrt.co.id (timetable), the
+[business-site station page](https://bisnis.jakartamrt.co.id/location/details/12) (escalator, stair and lift
+counts) and the Wikipedia fleet page (trainset count). Everything else is labelled `assumption`.
 
 ## Links
 

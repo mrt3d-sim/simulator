@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -135,21 +136,22 @@ func TestDemoScriptAMPeakGetsCrowded(t *testing.T) {
 }
 
 func TestEgressPenaltyPerOutage(t *testing.T) {
-	w := newWorld(t, contracts.Weekday, "07:00:00")
-	base := w.egressS()
-	if base != simtime.T(w.p.A.EgressS.Value) {
-		t.Fatalf("egress with no outage = %d, want %d", base, w.p.A.EgressS.Value)
-	}
-	fs := append([]contracts.FacilityState(nil), w.cur.facilities...)
-	for i := range fs {
-		switch fs[i].Id {
-		case "ESC-P1", "STR-P2", "ESC-C1":
-			fs[i].Status = contracts.OutOfService
+	for _, tc := range []struct {
+		out  []string
+		want simtime.T
+	}{
+		{nil, 90},
+		{[]string{"ESC-P2"}, 131},
+		{[]string{"ESC-P1", "STR-P2", "ESC-C1"}, 171},
+		{[]string{"ESC-P1", "ESC-P2", "STR-P1", "STR-P2", "STR-P3"}, 293},
+		{[]string{"LFT-1", "LFT-2", "LFT-3"}, 90},
+	} {
+		w := newWorld(t, contracts.Weekday, "07:00:00")
+		for _, id := range tc.out {
+			mustAck(t, w, fmt.Sprintf(`"command":"inject_incident","incident":{"type":"facility_out_of_service","facility_id":%q}`, id))
 		}
-	}
-	w.cur.facilities = fs
-	want := simtime.T(float64(w.p.A.EgressS.Value) * (1 + 2*w.p.A.EgressPenaltyPerOutage.Value))
-	if got := w.egressS(); got != want {
-		t.Fatalf("egress with 2 platform outages = %d, want %d", got, want)
+		if got := w.egressS(); got != tc.want {
+			t.Errorf("egress with %v out = %d, want %d", tc.out, got, tc.want)
+		}
 	}
 }
