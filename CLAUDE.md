@@ -58,7 +58,7 @@ output (NFR-06).
 ## Rules
 
 - No credentials in any file, prompt, commit or log; config via environment variable names only.
-- No internal MRT hosts or DBs; reference data only from public https://www.jakartamrt.co.id.
+- No internal MRT hosts or DBs; reference data only from public https://www.jakartamrt.co.id and https://bisnis.jakartamrt.co.id.
 - Disclaimer on every UI; this repo has no UI, so README and SETUP carry it.
 - Go lives only here and in `api`; never Go in frontend repos. One framework: none (stdlib).
 - All randomness derives from the logged seed (SIM-23).
