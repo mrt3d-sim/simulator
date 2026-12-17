@@ -1,5 +1,5 @@
 {
-  "dwell_s": {"value": 240, "source": "assumption — turnback dwell, dossier Open question 6; owner decision 3 (4-minute default)"},
+  "dwell_s": {"value": 420, "source": "assumption — turnback dwell, dossier Open question 6; owner decision 110 (7 minutes, was 240 s per decision 3)"},
   "approach_lead_s": {"value": 120, "source": "assumption — train appears approaching this long before arriving"},
   "arriving_s": {"value": 40, "source": "assumption — arriving to doors_open"},
   "alight_s": {"value": 60, "source": "assumption — doors_open to boarding; all passengers alight at the terminus"},

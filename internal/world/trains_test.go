@@ -2,6 +2,7 @@ package world
 
 import (
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"testing"
 
@@ -21,6 +22,19 @@ var days = []struct {
 func fullDay(t *testing.T, day contracts.DayType) []contracts.Delta {
 	t.Helper()
 	return runUntil(newWorld(t, day, "05:00:00"), simtime.DayEnd)
+}
+
+// preStart counts the first runs whose doors open at or before 05:00:00: with the 420 s dwell
+// (decision 110) they are already at the platform when the day starts, so no arrival is seen.
+func preStart(t *testing.T, day contracts.DayType) int {
+	p := testParams(t, day, "05:00:00")
+	n := 0
+	for _, d := range p.Timetables[day] {
+		if d-simtime.T(p.A.DwellS.Value) <= simtime.DayStart {
+			n++
+		}
+	}
+	return n
 }
 
 func departures(deltas []contracts.Delta) []contracts.Departure {
@@ -60,7 +74,11 @@ func TestSIM07_ArrivedOneDwellBeforeDeparted(t *testing.T) {
 			if len(deps) != tc.want {
 				t.Fatalf("departures = %d, want %d", len(deps), tc.want)
 			}
-			for _, d := range deps {
+			pre := preStart(t, tc.day)
+			if pre != 1 {
+				t.Fatalf("preStart = %d, want 1", pre)
+			}
+			for _, d := range deps[pre:] {
 				var open *stateAt
 				for _, s := range tr[trainKey{d.TrainId, d.Scheduled}] {
 					if s.state == contracts.DoorsOpen {
@@ -71,7 +89,7 @@ func TestSIM07_ArrivedOneDwellBeforeDeparted(t *testing.T) {
 				if open == nil {
 					t.Fatalf("%s %s: no doors_open", d.TrainId, d.Scheduled)
 				}
-				want := (mustT(t, d.Actual) - 240).String()
+				want := (mustT(t, d.Actual) - 420).String()
 				if open.at != want || open.track != d.Track {
 					t.Fatalf("%s %s: doors_open at %s track %d, want %s track %d", d.TrainId, d.Scheduled, open.at, open.track, want, d.Track)
 				}
@@ -85,17 +103,27 @@ func TestSIM08_StateOrder(t *testing.T) {
 		contracts.Boarding, contracts.DoorsClosed, contracts.Departing, contracts.Departed, stateRemoved}
 	for _, tc := range days {
 		t.Run(string(tc.day), func(t *testing.T) {
-			tr := transitions(fullDay(t, tc.day))
+			deltas := fullDay(t, tc.day)
+			tr := transitions(deltas)
 			if len(tr) != tc.want {
 				t.Fatalf("trains = %d, want %d", len(tr), tc.want)
 			}
+			atStart := map[contracts.SimTime]bool{}
+			for _, d := range departures(deltas)[:preStart(t, tc.day)] {
+				atStart[d.Scheduled] = true
+			}
 			for k, ss := range tr {
-				if len(ss) != len(order) {
+				want := order
+				if atStart[k.sched] {
+					// at the platform at 05:00:00: the sequence starts after doors_open
+					want = order[slices.Index(order, contracts.DoorsOpen)+1:]
+				}
+				if len(ss) != len(want) {
 					t.Fatalf("%v: states %v", k, ss)
 				}
 				for i, s := range ss {
-					if s.state != order[i] {
-						t.Fatalf("%v: state %d = %s, want %s (%v)", k, i, s.state, order[i], ss)
+					if s.state != want[i] {
+						t.Fatalf("%v: state %d = %s, want %s (%v)", k, i, s.state, want[i], ss)
 					}
 					if i > 0 && s.at < ss[i-1].at {
 						t.Fatalf("%v: times decrease %v", k, ss)
@@ -140,8 +168,8 @@ func TestSIM09_NoTrackConflict(t *testing.T) {
 					}
 				}
 			}
-			if len(arrivals) != tc.want {
-				t.Fatalf("arrivals = %d, want %d", len(arrivals), tc.want)
+			if want := tc.want - preStart(t, tc.day); len(arrivals) != want {
+				t.Fatalf("arrivals = %d, want %d", len(arrivals), want)
 			}
 			for i := 1; i < len(arrivals); i++ {
 				if arrivals[i] == arrivals[i-1] {

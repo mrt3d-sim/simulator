@@ -37,7 +37,7 @@ func TestSIM07_ArrivalIsDwellBefore(t *testing.T) {
 			t.Fatalf("departure %d: %+v", i, d)
 		}
 	}
-	if a.DwellS.Value != 240 || s[0].Arrival != s[0].Time-240 {
+	if a.DwellS.Value != 420 || s[0].Arrival != s[0].Time-420 {
 		t.Errorf("dwell %d", a.DwellS.Value)
 	}
 }

@@ -50,7 +50,7 @@ func TestAssumptionsSources(t *testing.T) {
 
 func TestLoadRangeValidation(t *testing.T) {
 	cases := []struct{ name, old, new, field string }{
-		{"dwell", `"dwell_s": {"value": 240`, `"dwell_s": {"value": 80`, "dwell_s"},
+		{"dwell", `"dwell_s": {"value": 420`, `"dwell_s": {"value": 80`, "dwell_s"},
 		{"track", `"value": [1, 2]`, `"value": [1, 3]`, "track_pattern"},
 		{"trackEmpty", `"value": [1, 2]`, `"value": []`, "track_pattern"},
 		{"capacity", `"value": 1950`, `"value": 0`, "train_capacity"},

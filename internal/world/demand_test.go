@@ -65,12 +65,13 @@ func TestSIM11_LoadOnDoorsOpenAndDeparture(t *testing.T) {
 	if len(tr) != 142 {
 		t.Fatalf("traced %d trains, want 142", len(tr))
 	}
+	pre := preStart(t, contracts.Weekday)
 	boardedAny := 0
 	for i, lg := range tr {
 		if !lg.sawDoorsOpen || !lg.sawDeparting {
 			t.Fatalf("run %d missed doors_open or departing", i)
 		}
-		if lg.arriving <= 0 || lg.firstDoorOpen >= lg.arriving {
+		if i >= pre && (lg.arriving <= 0 || lg.firstDoorOpen >= lg.arriving) {
 			t.Errorf("run %d: load at first doors_open %v, at arriving %v", i, lg.firstDoorOpen, lg.arriving)
 		}
 		if lg.lastOpen != 0 {

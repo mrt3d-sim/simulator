@@ -73,7 +73,7 @@ func TestSIM01_TicksAdvanceClock(t *testing.T) {
 	}
 }
 
-// Review Focus 1. The first weekday train appears at 04:59:50 (05:06:30 minus dwell, arriving and
+// Review Focus 1. The first weekday train appears at 04:56:50 (05:06:30 minus dwell, arriving and
 // approach lead), so 05:00:00 carries one train; "trains":[] is checked after the last train.
 func TestSnapshotEmptyArraysNotNull(t *testing.T) {
 	tests := []struct {
