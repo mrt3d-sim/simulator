@@ -32,13 +32,14 @@ var (
 // fields lists the required fields (beyond command and correlation_id) of each command; the
 // contract sets additionalProperties false, so nothing else is allowed.
 var fields = map[contracts.CommandName]map[string]kind{
-	contracts.CommandNameSetSpeed:       {"multiplier": kInteger},
-	contracts.CommandNamePause:          {},
-	contracts.CommandNameResume:         {},
-	contracts.CommandNameJump:           {"time": kJumpTime},
-	contracts.CommandNameSetDayType:     {"day_type": kDayType},
-	contracts.CommandNameInjectIncident: {"incident": kObject},
-	contracts.CommandNameClearIncident:  {"incident_id": kString},
+	contracts.CommandNameSetSpeed:         {"multiplier": kInteger},
+	contracts.CommandNamePause:            {},
+	contracts.CommandNameResume:           {},
+	contracts.CommandNameJump:             {"time": kJumpTime},
+	contracts.CommandNameSetDayType:       {"day_type": kDayType},
+	contracts.CommandNameInjectIncident:   {"incident": kObject},
+	contracts.CommandNameClearIncident:    {"incident_id": kString},
+	contracts.CommandNameReturnToRealtime: {},
 	contracts.CommandNameReset: {
 		"seed": kSeed, "day_type": kDayType, "time": kJumpTime, "multiplier": kInteger,
 	},

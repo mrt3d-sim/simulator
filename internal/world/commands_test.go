@@ -184,7 +184,7 @@ func TestResetCommand(t *testing.T) {
 	mustReject(t, w, `"command":"reset","seed":-1,"day_type":"weekday","time":"06:00:00","multiplier":1`, contracts.ReasonKeyInvalidRequest)
 	mustReject(t, w, `"command":"reset","seed":7,"day_type":"x","time":"06:00:00","multiplier":1`, contracts.ReasonKeyInvalidRequest)
 	mustAck(t, w, `"command":"reset","seed":7,"day_type":"weekend_holiday","time":"10:00:00","multiplier":5`)
-	want := contracts.Clock{DayType: contracts.WeekendHoliday, Multiplier: 5, Seed: 7}
+	want := contracts.Clock{DayType: contracts.WeekendHoliday, Multiplier: 5, Seed: 7, Mode: w.Clock().Mode}
 	if w.Clock() != want || w.Now() != mustT(t, "10:00:00") {
 		t.Fatalf("clock %+v at %s, want %+v at 10:00:00", w.Clock(), w.Now(), want)
 	}

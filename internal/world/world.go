@@ -2,8 +2,10 @@
 package world
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"time"
 
 	"github.com/mrt3d-sim/simulator/internal/config"
 	"github.com/mrt3d-sim/simulator/internal/contracts"
@@ -31,6 +33,20 @@ type Params struct {
 	A          config.Assumptions
 	Timetables map[contracts.DayType][]simtime.T
 	Facilities []seed.Facility
+
+	// Mode is the initial clock mode; "" means simulated. Realtime takes the start, day type and
+	// 1x from WallClock and ignores Start, DayType and Multiplier (decision 111).
+	Mode contracts.ClockMode
+	// WallClock is the host's current time. Nil when the run must not depend on it (recordings,
+	// fast runs); return_to_realtime is then rejected.
+	WallClock func() time.Time
+}
+
+// The modes a clock points to: shared, so clocks stay comparable with ==.
+var modes = map[contracts.ClockMode]*contracts.ClockMode{
+	contracts.Realtime:  new(contracts.Realtime),
+	contracts.Simulated: new(contracts.Simulated),
+	contracts.Recording: new(contracts.Recording),
 }
 
 // World owns the live simulated state. It is not safe for concurrent use.
@@ -77,7 +93,19 @@ type liveTrain struct {
 
 // New validates p and returns a world at p.Start with seq 0.
 func New(p Params) (*World, error) {
-	if !simtime.InJumpRange(p.Start) {
+	if p.Mode == "" {
+		p.Mode = contracts.Simulated
+	}
+	if !p.Mode.Valid() {
+		return nil, fmt.Errorf("world: unknown clock mode %q", p.Mode)
+	}
+	if p.Mode == contracts.Realtime {
+		if p.WallClock == nil {
+			return nil, errors.New("world: realtime needs a wall clock")
+		}
+		p.Start, p.DayType = wallTime(p.WallClock())
+		p.Multiplier = minMultiplier
+	} else if !simtime.InJumpRange(p.Start) {
 		return nil, fmt.Errorf("world: start %s outside %s-%s", p.Start, simtime.DayStart, simtime.DayEnd)
 	}
 	if p.Multiplier < minMultiplier || p.Multiplier > maxMultiplier {
@@ -94,13 +122,24 @@ func New(p Params) (*World, error) {
 	}
 	w := &World{
 		p:     p,
-		clock: contracts.Clock{DayType: p.DayType, Multiplier: p.Multiplier, Seed: p.Seed},
+		clock: contracts.Clock{DayType: p.DayType, Multiplier: p.Multiplier, Seed: p.Seed, Mode: modes[p.Mode]},
 	}
 	w.rebuild(p.Start)
 	return w, nil
 }
 
-// rebuild creates a fresh state for the current clock at DayStart and steps silently to target.
+// wallTime is the simulated time and day type of a wall-clock instant in WIB. Assumption: public
+// holidays run the timetable of their weekday until a holiday list exists (decision 111).
+func wallTime(now time.Time) (simtime.T, contracts.DayType) {
+	t, d := simtime.FromWall(now)
+	if d == time.Saturday || d == time.Sunday {
+		return t, contracts.WeekendHoliday
+	}
+	return t, contracts.Weekday
+}
+
+// rebuild creates a fresh state for the current clock at DayStart and steps silently to target; a
+// target before DayStart is the closed station at that time.
 // seq is untouched.
 func (w *World) rebuild(target simtime.T) {
 	w.rng = rand.New(rand.NewPCG(uint64(w.clock.Seed), rngStream))
@@ -125,23 +164,27 @@ func (w *World) rebuild(target simtime.T) {
 		incidents:  []contracts.Incident{},
 		recent:     []contracts.Departure{},
 	}
-	w.advance(simtime.DayStart)
+	w.advance(min(target, simtime.DayStart))
 	for w.cur.time < target {
 		w.advance(w.cur.time + 1)
 	}
 }
 
-// advance moves the simulation to t and renders the new current state.
+// advance moves the simulation to t and renders the new current state. Before DayStart the station
+// is closed: no trains, no passengers, no rng draws.
 func (w *World) advance(t simtime.T) {
-	spawnedFrom := w.hi
-	deps := w.advanceTrains(t)
-	w.stepDemand(t, spawnedFrom)
+	var deps []contracts.Departure
+	if t >= simtime.DayStart {
+		spawnedFrom := w.hi
+		deps = w.advanceTrains(t)
+		w.stepDemand(t, spawnedFrom)
+	}
 	w.cur = w.render(t, deps)
 }
 
 func (w *World) render(t simtime.T, deps []contracts.Departure) state {
 	prev := w.cur
-	platforms := w.renderPlatforms()
+	platforms := w.renderPlatforms(t)
 	alerts, incidents := w.endDepartedDelays(prev.alerts, prev.incidents)
 	next := state{
 		time:       t,
@@ -167,7 +210,7 @@ func (w *World) render(t simtime.T, deps []contracts.Departure) state {
 }
 
 // Step advances one simulated second and returns the delta. At 23:59:59 it does not advance;
-// it auto-pauses instead. Callers must not call Step while the clock is paused; the only
+// it auto-pauses instead; in real time the caller must use Resync there. Callers must not call Step while the clock is paused; the only
 // paused Step is the end-of-day one, which returns an otherwise empty delta.
 func (w *World) Step() contracts.Delta {
 	prev := w.cur
@@ -205,6 +248,24 @@ func (w *World) rebuildDelta(target simtime.T) contracts.Delta {
 	w.rebuild(target)
 	w.cur.departures = nil
 	return w.emitCommandDelta(prev)
+}
+
+// Resync rebuilds the world at the current wall time and day type, at 1x and unpaused, and returns
+// the delta. It is the real-time step over midnight and after a gap (host sleep, dropped backlog).
+func (w *World) Resync() contracts.Delta {
+	t, d := wallTime(w.p.WallClock())
+	w.clock = contracts.Clock{DayType: d, Multiplier: minMultiplier, Seed: w.clock.Seed, Mode: modes[contracts.Realtime]}
+	return w.rebuildDelta(t)
+}
+
+// Realtime reports whether the clock follows the wall clock.
+func (w *World) Realtime() bool { return *w.clock.Mode == contracts.Realtime }
+
+// leaveRealtime turns a real-time clock into a simulated one; a recording stays a recording.
+func (w *World) leaveRealtime() {
+	if w.Realtime() {
+		w.clock.Mode = modes[contracts.Simulated]
+	}
 }
 
 func (w *World) emitCommandDelta(prev state) contracts.Delta {

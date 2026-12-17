@@ -33,8 +33,11 @@ func (w *World) occupancy(k int) float64 {
 	return math.Round(occ*100) / 100
 }
 
-func (w *World) renderPlatforms() []contracts.Platform {
-	next := w.nextDepartures()
+func (w *World) renderPlatforms(t simtime.T) []contracts.Platform {
+	next := [tracks]simtime.T{-1, -1}
+	if t >= simtime.DayStart {
+		next = w.nextDepartures()
+	}
 	out := make([]contracts.Platform, 0, len(next))
 	for i, d := range next {
 		occ := w.occupancy(i)

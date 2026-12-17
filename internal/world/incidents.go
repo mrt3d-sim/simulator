@@ -57,9 +57,10 @@ func (w *World) delayable(r *run) bool {
 	return !r.departed && !(r.entered && w.cur.time >= r.depart-lead)
 }
 
-// delayTarget is the earliest departure not yet at doors_closed, of trainset train if given.
+// delayTarget is the earliest departure not yet at doors_closed, of trainset train if given;
+// none while the station is closed before DayStart.
 func (w *World) delayTarget(train *contracts.TrainId) (int, contracts.ReasonKey) {
-	for i := w.lo; i < len(w.runs); i++ {
+	for i := w.lo; w.cur.time >= simtime.DayStart && i < len(w.runs); i++ {
 		r := &w.runs[i]
 		if r.removed || !w.delayable(r) || (train != nil && r.dep.Trainset != *train) {
 			continue

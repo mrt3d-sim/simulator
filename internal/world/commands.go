@@ -36,6 +36,8 @@ func (w *World) Apply(cmd contracts.Command) Result {
 		return w.reply(c.CorrelationId, contracts.CommandNameSetDayType, "", w.setDayType(c.DayType))
 	case contracts.ResetCommand:
 		return w.reply(c.CorrelationId, contracts.CommandNameReset, "", w.reset(c))
+	case contracts.ReturnToRealtimeCommand:
+		return w.reply(c.CorrelationId, contracts.CommandNameReturnToRealtime, "", w.returnToRealtime())
 	case contracts.InjectIncidentCommand:
 		id, d, reason := w.inject(c.Incident)
 		return w.reply(c.CorrelationId, contracts.CommandNameInjectIncident, id, outcome{d, reason})
@@ -95,11 +97,17 @@ func (w *World) setSpeed(m int) outcome {
 	if !validMultiplier(m) {
 		return rejected(contracts.ReasonKeySpeedOutOfRange)
 	}
+	if m > minMultiplier {
+		w.leaveRealtime()
+	}
 	w.clock.Multiplier = m
 	return outcome{delta: w.commandDelta()}
 }
 
 func (w *World) setPaused(p bool) outcome {
+	if p {
+		w.leaveRealtime()
+	}
 	w.clock.Paused = p
 	return outcome{delta: w.commandDelta()}
 }
@@ -115,6 +123,7 @@ func (w *World) jump(s contracts.JumpTime) outcome {
 	if !ok {
 		return rejected(contracts.ReasonKeyTimeOutOfRange)
 	}
+	w.leaveRealtime()
 	return outcome{delta: w.rebuildDelta(t)}
 }
 
@@ -127,6 +136,7 @@ func (w *World) setDayType(d contracts.DayType) outcome {
 	if !w.validDayType(d) {
 		return rejected(contracts.ReasonKeyInvalidRequest)
 	}
+	w.leaveRealtime()
 	w.clock.DayType = d
 	return outcome{delta: w.rebuildDelta(w.cur.time)}
 }
@@ -142,8 +152,21 @@ func (w *World) reset(c contracts.ResetCommand) outcome {
 	case !validMultiplier(c.Multiplier):
 		return rejected(contracts.ReasonKeySpeedOutOfRange)
 	}
-	w.clock = contracts.Clock{DayType: c.DayType, Multiplier: c.Multiplier, Seed: c.Seed}
+	w.leaveRealtime()
+	w.clock = contracts.Clock{DayType: c.DayType, Multiplier: c.Multiplier, Seed: c.Seed, Mode: w.clock.Mode}
 	return outcome{delta: w.rebuildDelta(t)}
+}
+
+// returnToRealtime leaves every demo mode (decision 111): seed kept, incidents and alerts cleared
+// by the rebuild. Already in real time it changes nothing.
+func (w *World) returnToRealtime() outcome {
+	switch {
+	case w.p.WallClock == nil:
+		return rejected(contracts.ReasonKeyInvalidRequest)
+	case w.Realtime():
+		return outcome{delta: w.commandDelta()}
+	}
+	return outcome{delta: w.Resync()}
 }
 
 func (w *World) inject(spec contracts.IncidentSpec) (string, contracts.Delta, contracts.ReasonKey) {

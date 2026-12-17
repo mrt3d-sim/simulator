@@ -3,6 +3,7 @@ package simtime
 
 import (
 	"fmt"
+	"time"
 )
 
 // T is seconds since 00:00:00.
@@ -12,6 +13,15 @@ const (
 	DayStart T = 18000
 	DayEnd   T = 86399
 )
+
+// wib is Asia/Jakarta, fixed UTC+7 without DST; the container image has no tzdata.
+var wib = time.FixedZone("WIB", 7*60*60)
+
+// FromWall returns the WIB time of day and weekday of a wall-clock instant.
+func FromWall(t time.Time) (T, time.Weekday) {
+	t = t.In(wib)
+	return T(t.Hour()*3600 + t.Minute()*60 + t.Second()), t.Weekday()
+}
 
 // Parse reads strict HH:MM:SS (00-23, 00-59, 00-59).
 func Parse(s string) (T, error) {
