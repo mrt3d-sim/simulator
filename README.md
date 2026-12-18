@@ -1,11 +1,37 @@
 # simulator
 
-Headless Go simulator for the MRT Jakarta 3D station demo (Bundaran HI Bank Jakarta terminus). It
-advances a seeded world in 1 simulated-second ticks, by default following the current WIB time and as a
-demo at 1x to 60x from any time of day, publishes `delta` and `snapshot`
-events, and answers control commands (speed, pause, jump, day type, incidents).
+Headless Go simulator for the MRT3D Sim station demo: it runs a seeded, simulated MRT Jakarta station and streams its state as events.
 
-> Concept/demo — not an official MRT Jakarta product; data simulated.
+> **Concept/demo — not an official MRT Jakarta product; data simulated.**
+> Konsep/demo — bukan produk resmi MRT Jakarta; data disimulasikan.
+
+![MRT3D Sim — simulated Bundaran HI station, 3D view](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/demo-light.gif)
+
+Simulation recording
+
+## What it is
+
+MRT3D Sim is a concept demo of a 3D digital twin of an MRT Jakarta station (Bundaran HI Bank Jakarta).
+This repo is its engine: a program with no screen that advances the station second by second, following
+the public timetable in real Jakarta time (WIB) or as a sped-up demo from any time of day. It moves
+trains through the terminus, estimates platform crowding, tracks escalators and lifts, and raises alerts
+for incidents. It publishes what happens as `delta` and `snapshot` events and answers control commands
+(speed, pause, jump, day type, incidents). The 3D viewer and the 2D dashboard both show this one state;
+see the [MRT3D Sim organisation](https://github.com/mrt3d-sim) for the other repos.
+
+## Run it
+
+Standalone, needs only Go (see `go.mod` for the version); no broker, no other repo:
+
+```bash
+git clone https://github.com/mrt3d-sim/simulator.git && cd simulator
+go run ./cmd/simulator --stdout                     # live, current WIB time, NDJSON events on stdout
+go run ./cmd/simulator --stdout --start 07:00:00 --until 07:05:00 --fast   # 5 simulated minutes, instantly
+go run ./cmd/simulator --record events.ndjson --start 07:00:00 --until 07:05:00 --fast   # same, to a file
+```
+
+Full stack (simulator, RabbitMQ, api, viewer, dashboard): `make up` in the private companion repo
+`platform` (members only).
 
 ## How it fits
 
@@ -16,8 +42,8 @@ simulator  <-commands-  RabbitMQ (command queue, request-reply ack / reject)  <-
 
 The simulator is the single owner of live state (ADR 0005), so the 3D viewer and the 2D dashboard
 agree by construction. It has no UI and no public API; only a health endpoint (`/healthz`).
-Messages are defined contract-first in `../platform/contracts` (AsyncAPI + OpenAPI), in the private
-companion repo `platform` (members only).
+Messages are defined contract-first (AsyncAPI + OpenAPI) in the private companion repo `platform`
+(members only), cloned as `../platform` for validation and tests.
 
 ## Modes and flags
 
@@ -44,7 +70,7 @@ Other environment names (see `.env.example`, names only): `AMQP_URL`, `EVENTS_EX
 shell. The broker URL can carry credentials; it is never logged. Accepted commands are logged at info
 with name and `seq` (a reset also with seed, day type, sim time and multiplier); no other payload.
 
-## Clock modes (decision 111)
+## Clock modes
 
 Every `clock` carries `mode`:
 
@@ -122,11 +148,10 @@ counts) and the Wikipedia fleet page (trainset count). Everything else is labell
 
 ## Links
 
-- Requirements: [PRD](../platform/docs/PRD.md); [Architecture](../platform/docs/ARCHITECTURE.md)
-  (private companion repo `platform`, members only)
-- Setup: [SETUP.md](SETUP.md), [CLAUDE.md](CLAUDE.md)
+- Setup: [SETUP.md](SETUP.md); contributor rules: [CLAUDE.md](CLAUDE.md)
+- Requirements and architecture live in the private companion repo `platform` (members only).
 
 ## Licence
 
-Public repo; no deploy, no hosting. Code: MIT ([LICENSE](LICENSE)). Docs and Markdown: CC BY 4.0
-([LICENSE-docs](LICENSE-docs)). Third-party sources keep their own licence.
+Code: MIT ([LICENSE](LICENSE)). Docs and Markdown: CC BY 4.0 ([LICENSE-docs](LICENSE-docs)). Go module
+dependencies (see `go.mod`) keep their own licences. Public repo; no deploy, no hosting.
