@@ -4,7 +4,7 @@ Go simulator for the MRT Jakarta 3D station demo. Concept/demo — not an offici
 
 ## Purpose
 
-Headless world simulation of Bundaran HI Bank Jakarta: simulated clock, timetable-driven trains, terminus
+Headless world simulation of Bundaran HI: simulated clock, timetable-driven trains, terminus
 state machine, platform demand and crowd levels, facilities, incidents, alerts. Publishes events to
 RabbitMQ and consumes commands. Single owner of live state (ADR 0005). No UI, no public API.
 

@@ -11,7 +11,7 @@ Simulation recording
 
 ## What it is
 
-MRT3D Sim is a concept demo of a 3D digital twin of an MRT Jakarta station (Bundaran HI Bank Jakarta).
+MRT3D Sim is a concept demo of a 3D digital twin of an MRT Jakarta station (Bundaran HI).
 This repo is its engine: a program with no screen that advances the station second by second, following
 the public timetable in real Jakarta time (WIB) or as a sped-up demo from any time of day. It moves
 trains through the terminus, estimates platform crowding, tracks escalators and lifts, and raises alerts
