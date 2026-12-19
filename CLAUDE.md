@@ -55,7 +55,7 @@ output (NFR-06).
 - No credentials in any file, prompt, commit or log; config via environment variable names only.
 - No internal MRT hosts or DBs; reference data only from public https://www.jakartamrt.co.id and https://bisnis.jakartamrt.co.id.
 - Disclaimer on every UI; this repo has no UI, so README and SETUP carry it.
-- Go lives only here and in `api`; never Go in frontend repos. One framework: none (stdlib).
+- Go in `simulator` and `api`; Rust in `cms` and `auth`; neither in frontend repos. One framework: none (stdlib).
 - All randomness derives from the logged seed (SIM-23).
 - Conventional Commits, one logical change per commit, no `Co-Authored-By`.
 - Run `bash ../platform/scripts/check-secrets.sh .` before every commit; push to `main`.
@@ -98,5 +98,5 @@ Phase 1 unless noted. Full text in `docs/PRD.md` in `platform`.
 
 NFRs: NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-07 incident propagation, NFR-08 control
 responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 public, no
-hosting, NFR-15 contract-first, NFR-16 one framework, Go only in simulator and api, NFR-17 standalone
+hosting, NFR-15 contract-first, NFR-16 one framework, Go in simulator and api, Rust in cms and auth, NFR-17 standalone
 repo with README, NFR-18 CI lint, tests and check-secrets.
