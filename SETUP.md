@@ -1,6 +1,6 @@
 # Setup (simulator, MacBook from zero)
 
-Concept/demo — not an official MRT Jakarta product; data simulated.
+Concept/demo — not an official MRT Jakarta product. All operational data is simulated.
 
 No access to `platform`? The README's Run it steps are enough.
 

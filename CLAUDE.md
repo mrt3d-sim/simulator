@@ -1,6 +1,6 @@
 # simulator
 
-Go simulator for the MRT Jakarta 3D station demo. Concept/demo — not an official MRT Jakarta product; data simulated.
+Go simulator for the MRT Jakarta 3D station demo. Concept/demo — not an official MRT Jakarta product. All operational data is simulated.
 
 ## Purpose
 

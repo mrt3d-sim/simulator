@@ -2,8 +2,7 @@
 
 Headless Go simulator for the MRT3D Sim station demo: it runs a seeded, simulated MRT Jakarta station and streams its state as events.
 
-> **Concept/demo — not an official MRT Jakarta product; data simulated.**
-> Konsep/demo — bukan produk resmi MRT Jakarta; data disimulasikan.
+> **Concept/demo — not an official MRT Jakarta product. All operational data is simulated.**
 
 ![MRT3D Sim — simulated Bundaran HI station, 3D view](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/demo-light.gif)
 

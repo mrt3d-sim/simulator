@@ -1,5 +1,5 @@
 // Command simulator runs the MRT Jakarta Bundaran HI world simulation. Concept/demo — not an
-// official MRT Jakarta product; data simulated.
+// official MRT Jakarta product. All operational data is simulated.
 package main
 
 import (
