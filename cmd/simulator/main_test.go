@@ -126,7 +126,6 @@ func TestBadFlags(t *testing.T) {
 		{"fast without sink", nil, []string{"--fast"}, "fast"},
 		{"stdout and record", nil, []string{"--stdout", "--record", "x"}, "record"},
 		{"until bad", nil, []string{"--stdout", "--fast", "--until", "25:00:00"}, "until"},
-		{"unknown flag", nil, []string{"--nope"}, "nope"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,10 +137,30 @@ func TestBadFlags(t *testing.T) {
 	}
 }
 
-func TestAMQPURLRequired(t *testing.T) {
-	code, _, stderr := runArgs(t, nil)
-	if code != 2 || !strings.Contains(stderr, "AMQP_URL is not set") {
-		t.Fatalf("code %d stderr %s", code, stderr)
+// TestServiceErrorsAreLogLines (decision 195): in service mode a startup error is one JSON log
+// line on stdout.
+func TestServiceErrorsAreLogLines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"bad env", map[string]string{"SIM_SEED": "abc"}, nil, "--seed (SIM_SEED)"},
+		{"unknown flag", nil, []string{"--nope"}, "nope"},
+		{"no broker URL", nil, nil, "AMQP_URL is not set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, _ := runArgs(t, tc.env, tc.args...)
+			var line map[string]any
+			if err := json.Unmarshal([]byte(stdout), &line); err != nil {
+				t.Fatalf("stdout %q is not one JSON line: %v", stdout, err)
+			}
+			if code != 2 || line["ts"] == nil || line["level"] != "ERROR" || line["service"] != "simulator" ||
+				!strings.Contains(stdout, tc.want) {
+				t.Fatalf("code %d line %s, want exit 2 naming %q", code, stdout, tc.want)
+			}
+		})
 	}
 }
 
@@ -149,12 +168,12 @@ func TestAMQPURLInvalid(t *testing.T) {
 	head, tail := "Zq9"+"Kp", "Xw7"+"Lm"
 	for _, sep := range []string{"#", "/", "?", `"`} {
 		url := "amqp://" + "u:" + head + sep + tail + "@127.0.0.1:1/"
-		code, _, stderr := runArgs(t, map[string]string{"AMQP_URL": url, "HEALTH_ADDR": "127.0.0.1:0"})
-		if code != 2 || !strings.Contains(stderr, "invalid AMQP_URL") {
-			t.Fatalf("sep %q: code %d stderr %s", sep, code, stderr)
+		code, stdout, stderr := runArgs(t, map[string]string{"AMQP_URL": url, "HEALTH_ADDR": "127.0.0.1:0"})
+		if code != 2 || !strings.Contains(stdout, "invalid AMQP_URL") {
+			t.Fatalf("sep %q: code %d stdout %s", sep, code, stdout)
 		}
-		if strings.Contains(stderr, head) || strings.Contains(stderr, tail) {
-			t.Fatalf("sep %q: stderr leaks part of the credential: %s", sep, stderr)
+		if out := stdout + stderr; strings.Contains(out, head) || strings.Contains(out, tail) {
+			t.Fatalf("sep %q: output leaks part of the credential: %s", sep, out)
 		}
 	}
 }
@@ -195,16 +214,16 @@ func TestStartLogHasNoURL(t *testing.T) {
 	defer cancel()
 	var out, errb bytes.Buffer
 	code := run(ctx, nil, env(map[string]string{"AMQP_URL": url, "HEALTH_ADDR": "127.0.0.1:0"}), &out, &errb)
-	stderr := errb.String()
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
+	stdout, stderr := out.String(), errb.String()
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d stderr %q: %s", code, stderr, stdout)
 	}
-	if strings.Contains(stderr, pass) {
-		t.Fatalf("stderr leaks the credential: %s", stderr)
+	if strings.Contains(stdout, pass) {
+		t.Fatalf("log leaks the credential: %s", stdout)
 	}
 	for _, want := range []string{"reconnecting", `"mode":"amqp"`, `"exchange":"mrt3d.events"`, `"queue":"mrt3d.commands"`} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr lacks %s: %s", want, stderr)
+		if !strings.Contains(stdout, want) {
+			t.Errorf("log lacks %s: %s", want, stdout)
 		}
 	}
 }

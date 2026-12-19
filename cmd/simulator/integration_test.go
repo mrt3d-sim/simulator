@@ -55,7 +55,7 @@ func (l *lockedBuf) String() string {
 
 type sim struct {
 	url, exchange, queue string
-	stderr               *lockedBuf
+	log                  *lockedBuf
 	exited               chan int
 }
 
@@ -80,7 +80,7 @@ func startSim(t *testing.T, extra map[string]string) *sim {
 	t.Helper()
 	s := &sim{
 		url: brokerURL(t), exchange: uniqueName(t, "events"), queue: uniqueName(t, "commands"),
-		stderr: &lockedBuf{}, exited: make(chan int, 1),
+		log: &lockedBuf{}, exited: make(chan int, 1),
 	}
 	e := map[string]string{
 		"AMQP_URL": s.url, "EVENTS_EXCHANGE": s.exchange, "COMMAND_QUEUE": s.queue,
@@ -90,18 +90,18 @@ func startSim(t *testing.T, extra map[string]string) *sim {
 		e[k] = v
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { s.exited <- run(ctx, nil, env(e), &bytes.Buffer{}, s.stderr) }()
+	go func() { s.exited <- run(ctx, nil, env(e), s.log, &bytes.Buffer{}) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
 		case code := <-s.exited:
 			if code != 0 {
-				t.Errorf("simulator exit %d: %s", code, s.stderr.String())
+				t.Errorf("simulator exit %d: %s", code, s.log.String())
 			}
 		case <-time.After(10 * time.Second):
 			t.Error("simulator did not stop")
 		}
-		if strings.Contains(s.stderr.String(), s.url) {
+		if strings.Contains(s.log.String(), s.url) {
 			t.Error("simulator log contains AMQP_URL")
 		}
 		if c, err := amqp.Dial(s.url); err == nil {
@@ -489,7 +489,7 @@ func TestBrokerRestart(t *testing.T) {
 	}
 	r, ok := c2.next(15 * time.Second)
 	if !ok {
-		t.Fatalf("no delta within 15 s of the broker coming back; log: %s", s.stderr.String())
+		t.Fatalf("no delta within 15 s of the broker coming back; log: %s", s.log.String())
 	}
 	seq := seqOf(t, r.body)
 	t.Logf("first delta after restart: seq %d, %v after docker restart returned", seq, r.at.Sub(restarted).Round(time.Millisecond))
@@ -503,9 +503,9 @@ func TestBrokerRestart(t *testing.T) {
 	c2.send(s, corr, `{"command":"pause","correlation_id":"`+corr+`"}`)
 	d, ok := c2.reply(5 * time.Second)
 	if !ok || d.CorrelationId != corr {
-		t.Fatalf("no command reply after reconnect; log: %s", s.stderr.String())
+		t.Fatalf("no command reply after reconnect; log: %s", s.log.String())
 	}
-	log := s.stderr.String()
+	log := s.log.String()
 	for _, want := range []string{"events dropped, broker disconnected", "reconnected"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("log lacks %q", want)

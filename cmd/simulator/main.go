@@ -23,6 +23,7 @@ import (
 	"github.com/mrt3d-sim/simulator/internal/contracts"
 	"github.com/mrt3d-sim/simulator/internal/engine"
 	"github.com/mrt3d-sim/simulator/internal/health"
+	"github.com/mrt3d-sim/simulator/internal/logging"
 	"github.com/mrt3d-sim/simulator/internal/ndjson"
 	"github.com/mrt3d-sim/simulator/internal/seed"
 	"github.com/mrt3d-sim/simulator/internal/simtime"
@@ -105,7 +106,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		stdoutB = fs.Bool("stdout", false, "write NDJSON events to stdout, no RabbitMQ")
 		fastB   = fs.Bool("fast", false, "run on a virtual clock, as fast as possible; needs --stdout or --record")
 	)
-	if err := fs.Parse(args); err != nil {
+	err := fs.Parse(args)
+	o.stdout, o.record, o.fast, o.script = *stdoutB, *recordS, *fastB, *scriptS
+	if err != nil {
 		return o, usageError{err.Error()}
 	}
 	if fs.NArg() > 0 {
@@ -123,7 +126,6 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		o.realtime = !*fastB && *recordS == ""
 		*startS = simtime.DayStart.String()
 	}
-	var err error
 	if o.seed, err = strconv.ParseInt(*seedS, 10, 64); err != nil || o.seed < 0 {
 		return o, usagef("invalid %s %q: want a non-negative integer", name("seed", "SIM_SEED"), *seedS)
 	}
@@ -137,7 +139,6 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if o.multiplier, err = strconv.Atoi(*multS); err != nil || o.multiplier < 1 || o.multiplier > 60 {
 		return o, usagef("invalid %s %q: want an integer 1-60", name("multiplier", "SIM_MULTIPLIER"), *multS)
 	}
-	o.stdout, o.record, o.fast, o.script = *stdoutB, *recordS, *fastB, *scriptS
 	if o.stdout && o.record != "" {
 		return o, usagef("--stdout and --record are mutually exclusive")
 	}
@@ -203,23 +204,28 @@ func startAttrs(o options, w *world.World) []any {
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	o, err := parseOptions(args, getenv, stderr)
+	// The service logs to stdout; with --stdout that stream carries the events, so logs go to stderr.
+	logs := stdout
+	if o.stdout || o.record != "" || o.fast {
+		logs = stderr
+	}
+	log := logging.New(logs)
 	if err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "simulator: %v\n", err)
+			log.Error("invalid configuration", "err", err)
 		}
 		return exitUsage
 	}
 	if o.mode() == "amqp" {
 		amqpURL := getenv("AMQP_URL")
 		if amqpURL == "" {
-			fmt.Fprintln(stderr, "simulator: AMQP_URL is not set")
+			log.Error("AMQP_URL is not set")
 			return exitUsage
 		}
 		if !amqpio.ValidURL(amqpURL) {
 			// Fixed text only: a parse error could quote part of the userinfo.
-			fmt.Fprintln(stderr, "simulator: invalid AMQP_URL")
+			log.Error("invalid AMQP_URL")
 			return exitUsage
 		}
 		return runAMQP(ctx, o, amqpURL, getenv, log)
@@ -229,13 +235,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if o.script != "" {
 		f, err := os.Open(o.script)
 		if err != nil {
-			fmt.Fprintf(stderr, "simulator: open --script: %v\n", err)
+			log.Error("open --script failed", "err", err)
 			return exitUsage
 		}
 		script, err = engine.LoadScript(f)
 		f.Close()
 		if err != nil {
-			fmt.Fprintf(stderr, "simulator: load --script: %v\n", err)
+			log.Error("load --script failed", "err", err)
 			return exitUsage
 		}
 	}
@@ -250,7 +256,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if o.record != "" {
 		rec, err = createRecord(o.record)
 		if err != nil {
-			fmt.Fprintf(stderr, "simulator: create --record: %v\n", err)
+			log.Error("create --record failed", "err", err)
 			return exitFailure
 		}
 		out = rec
@@ -303,7 +309,8 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 		log.Error("health listen failed", "addr", healthAddr, "err", err)
 		return exitFailure
 	}
-	srv := &http.Server{Handler: health.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Handler: health.Handler(), ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError)}
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- srv.Serve(ln) }()
 
