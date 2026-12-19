@@ -14,6 +14,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/mrt3d-sim/simulator/internal/contracts"
+	"github.com/mrt3d-sim/simulator/internal/logging"
 	"github.com/mrt3d-sim/simulator/internal/world"
 )
 
@@ -320,6 +321,62 @@ func TestConsumerRepliesOncePerCommand(t *testing.T) {
 		if !strings.Contains(body, frag) || !strings.Contains(body, `"correlation_id":"`+p.msg.CorrelationId+`"`) {
 			t.Errorf("reply %s missing %s or correlation id", body, frag)
 		}
+	}
+}
+
+// failingReplies fails every publish, like a broker that closed the channel.
+type failingReplies struct{ Channel }
+
+func (failingReplies) PublishWithContext(context.Context, string, string, bool, bool, amqp.Publishing) error {
+	return errors.New("channel closed")
+}
+
+// TestConsumerRequestID (decision 195): a valid X-Request-ID header reaches submit and the log
+// lines about the command; without one the command works the same and logs no request_id.
+func TestConsumerRequestID(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		headers amqp.Table
+		want    string
+	}{
+		{"valid", amqp.Table{"X-Request-ID": "req-1"}, "req-1"},
+		{"missing", nil, ""},
+		{"invalid", amqp.Table{"X-Request-ID": "a b"}, ""},
+		{"not a string", amqp.Table{"X-Request-ID": int32(7)}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			c := &Conn{log: logging.New(&buf)}
+			s := &session{cmd: failingReplies{}}
+			got := "submit not called"
+			submit := func(ctx context.Context, cmd contracts.Command) (world.Result, error) {
+				got = logging.RequestID(ctx)
+				return ackSubmit(ctx, cmd)
+			}
+			ack := &fakeAck{}
+			for _, body := range []string{
+				`{"command":"set_speed","correlation_id":"` + corrA + `","multiplier":5}`, // reply fails
+				`{not json`, // dropped
+			} {
+				d := amqp.Delivery{Acknowledger: ack, CorrelationId: corrA, ReplyTo: "r", Headers: tc.headers, Body: []byte(body)}
+				if err := handle(context.Background(), c, s, d, submit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got != tc.want || len(ack.acks) != 1 || len(ack.nacks) != 1 {
+				t.Fatalf("submit saw id %q, want %q; acks %v nacks %v", got, tc.want, ack.acks, ack.nacks)
+			}
+			lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("want reply-failure and dropped lines, got %s", buf.String())
+			}
+			for _, l := range lines {
+				if want := `"request_id":"` + tc.want + `"`; strings.Contains(l, `"request_id"`) != (tc.want != "") ||
+					(tc.want != "" && !strings.Contains(l, want)) {
+					t.Errorf("line %s, want request id %q", l, tc.want)
+				}
+			}
+		})
 	}
 }
 

@@ -82,6 +82,7 @@ type Engine struct {
 }
 
 type request struct {
+	ctx   context.Context // for the logs only
 	cmd   contracts.Command
 	reply chan world.Result
 }
@@ -143,7 +144,7 @@ func (e *Engine) Run(ctx context.Context) error {
 			e.publishSnapshot()
 			e.nextSnap = e.clk.Now().Add(e.opt.SnapshotEvery)
 		case req := <-e.reqs:
-			res := e.apply(req.cmd)
+			res := e.apply(req.ctx, req.cmd)
 			if e.opt.Fast && e.paused {
 				e.publishSnapshot()
 				req.reply <- res
@@ -178,7 +179,7 @@ func (e *Engine) Submit(ctx context.Context, cmd contracts.Command) (world.Resul
 	default:
 		return world.Result{}, ErrNotRunning
 	}
-	req := request{cmd: cmd, reply: make(chan world.Result, 1)}
+	req := request{ctx: ctx, cmd: cmd, reply: make(chan world.Result, 1)}
 	select {
 	case e.reqs <- req:
 	case <-e.done:
@@ -302,7 +303,7 @@ func (e *Engine) wake() (bool, error) {
 func (e *Engine) runScript() error {
 	for ; e.script < len(e.opt.Script) && e.opt.Script[e.script].At <= e.w.Now(); e.script++ {
 		s := e.opt.Script[e.script]
-		if r := e.apply(s.Command); r.Reject != nil {
+		if r := e.apply(context.Background(), s.Command); r.Reject != nil {
 			return fmt.Errorf("engine: script entry %d at %s: %s rejected: %s",
 				e.script, s.At, r.Reject.Command, r.Reject.Reason)
 		}
@@ -314,15 +315,15 @@ func (e *Engine) runScript() error {
 // multiplier changed, the world resumed or the command rebuilt the world (jump, reset,
 // set_day_type, return_to_realtime from a demo mode), so a slow rebuild never shows up as overdue ticks. A rebuild also publishes a
 // snapshot right after its delta and restarts the snapshot cadence: a delta cannot replace
-// recent_departures, so consumers resync from that snapshot.
-func (e *Engine) apply(cmd contracts.Command) world.Result {
+// recent_departures, so consumers resync from that snapshot. ctx is for the logs only.
+func (e *Engine) apply(ctx context.Context, cmd contracts.Command) world.Result {
 	res := e.w.Apply(cmd)
 	if res.Delta != nil {
 		e.publishDelta(*res.Delta)
 	}
 	c := e.w.Clock()
 	if res.Ack != nil {
-		e.logAccepted(res.Ack, c)
+		e.logAccepted(ctx, res.Ack, c)
 	}
 	wasRealtime := e.realtime
 	e.realtime = e.w.Realtime()
@@ -343,7 +344,7 @@ func (e *Engine) apply(cmd contracts.Command) world.Result {
 
 // logAccepted logs an accepted command by name and seq; a reset also logs the new seed, day
 // type, sim time and multiplier. Nothing else from the payload is logged.
-func (e *Engine) logAccepted(ack *contracts.CommandAck, c contracts.Clock) {
+func (e *Engine) logAccepted(ctx context.Context, ack *contracts.CommandAck, c contracts.Clock) {
 	attrs := []any{"command", string(ack.Command)}
 	if ack.Seq != nil {
 		attrs = append(attrs, "seq", *ack.Seq)
@@ -352,7 +353,7 @@ func (e *Engine) logAccepted(ack *contracts.CommandAck, c contracts.Clock) {
 		attrs = append(attrs, "seed", c.Seed, "day_type", string(c.DayType),
 			"sim_time", e.w.Now().String(), "multiplier", c.Multiplier)
 	}
-	e.log.Info("command accepted", attrs...)
+	e.log.InfoContext(ctx, "command accepted", attrs...)
 }
 
 func (e *Engine) publishSnapshot() {

@@ -67,8 +67,10 @@ Messages are defined contract-first (AsyncAPI + OpenAPI) in the private companio
 
 Other environment names (see `.env.example`, names only): `AMQP_URL`, `EVENTS_EXCHANGE`,
 `COMMAND_QUEUE`, `HEALTH_ADDR`, `CONTRACTS_DIR`. Nothing loads `.env`; export the variables in your
-shell. The broker URL can carry credentials; it is never logged. Accepted commands are logged at info
-with name and `seq` (a reset also with seed, day type, sim time and multiplier); no other payload.
+shell. The broker URL can carry credentials; it is never logged. Logs are JSON
+lines on stdout, with `--stdout` or `--record` on stderr. Accepted commands are logged at info with name,
+`seq` and, when the caller sent one, `request_id` (a reset also with seed, day type, sim time and
+multiplier); no other payload.
 
 ## Clock modes
 

@@ -399,6 +399,40 @@ func TestSIM22_EachCommandOneReply(t *testing.T) {
 	}
 }
 
+// TestRequestIDLogged (decision 195): the AMQP header X-Request-ID of a command is on its log line;
+// a command without it, or with an invalid one, works and logs no request_id.
+func TestRequestIDLogged(t *testing.T) {
+	s := startSim(t, nil)
+	c := dialClient(t, s, "delta")
+	c.waitFirst()
+	for _, h := range []amqp.Table{{"X-Request-ID": "req-it-1"}, nil, {"X-Request-ID": "not valid"}} {
+		corr := newCorr()
+		err := c.ch.PublishWithContext(context.Background(), "", s.queue, false, false, amqp.Publishing{
+			Headers: h, ContentType: "application/json", CorrelationId: corr, ReplyTo: c.replyQ,
+			Body: []byte(`{"command":"pause","correlation_id":"` + corr + `"}`),
+		})
+		if err != nil {
+			t.Fatalf("publish command: %v", err)
+		}
+		if d, ok := c.reply(2 * time.Second); !ok || !strings.Contains(string(d.Body), `"status":"ack"`) {
+			t.Fatalf("headers %v: reply %s", h, d.Body)
+		}
+	}
+	var ids []any
+	for line := range strings.Lines(s.log.String()) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if m["msg"] == "command accepted" {
+			ids = append(ids, m["request_id"])
+		}
+	}
+	if !slices.Equal(ids, []any{"req-it-1", nil, nil}) {
+		t.Fatalf("request ids of accepted commands %v, want only the first", ids)
+	}
+}
+
 func TestNFR08_ReplyP95(t *testing.T) {
 	s := startSim(t, nil)
 	c := dialClient(t, s)

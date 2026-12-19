@@ -10,6 +10,7 @@ import (
 
 	"github.com/mrt3d-sim/simulator/internal/command"
 	"github.com/mrt3d-sim/simulator/internal/contracts"
+	"github.com/mrt3d-sim/simulator/internal/logging"
 	"github.com/mrt3d-sim/simulator/internal/world"
 )
 
@@ -79,12 +80,15 @@ func serve(ctx context.Context, c *Conn, s *session, deliveries <-chan amqp.Deli
 }
 
 func handle(ctx context.Context, c *Conn, s *session, d amqp.Delivery, submit SubmitFunc) error {
+	if id, _ := d.Headers[logging.RequestIDHeader].(string); logging.ValidRequestID(id) {
+		ctx = logging.WithRequestID(ctx, id)
+	}
 	cmd, name, reason, err := command.Decode(d.Body, d.CorrelationId, d.ReplyTo)
 	if err != nil {
 		// The error text may quote body content; log only its shape.
-		c.log.Warn("command dropped: undecodable", "body_bytes", len(d.Body), "has_reply_to", d.ReplyTo != "")
+		c.log.WarnContext(ctx, "command dropped: undecodable", "body_bytes", len(d.Body), "has_reply_to", d.ReplyTo != "")
 		if nerr := d.Nack(false, false); nerr != nil {
-			c.log.Warn("nack command", "err", nerr)
+			c.log.WarnContext(ctx, "nack command", "err", nerr)
 		}
 		return nil
 	}
@@ -99,7 +103,7 @@ func handle(ctx context.Context, c *Conn, s *session, d amqp.Delivery, submit Su
 		res, err := submit(ctx, cmd)
 		if err != nil {
 			if nerr := d.Nack(false, true); nerr != nil {
-				c.log.Warn("requeue command", "command", string(name), "err", nerr)
+				c.log.WarnContext(ctx, "requeue command", "command", string(name), "err", nerr)
 			}
 			return fmt.Errorf("submit %s: %w", name, err)
 		}
@@ -120,7 +124,7 @@ func handle(ctx context.Context, c *Conn, s *session, d amqp.Delivery, submit Su
 	if s.blocked.Load() {
 		// A write now could hang this goroutine (amqp091 ignores the deadline on a blocked socket);
 		// the caller times out instead.
-		c.log.Warn("command reply skipped, broker blocked", "command", string(name))
+		c.log.WarnContext(ctx, "command reply skipped, broker blocked", "command", string(name))
 	} else {
 		pctx, cancel := context.WithTimeout(ctx, publishTimeout)
 		err = s.cmd.PublishWithContext(pctx, "", d.ReplyTo, false, false, amqp.Publishing{
@@ -130,11 +134,11 @@ func handle(ctx context.Context, c *Conn, s *session, d amqp.Delivery, submit Su
 		})
 		cancel()
 		if err != nil {
-			c.log.Warn("publish command reply", "command", string(name), "err", err)
+			c.log.WarnContext(ctx, "publish command reply", "command", string(name), "err", err)
 		}
 	}
 	if err := d.Ack(false); err != nil {
-		c.log.Warn("ack command", "command", string(name), "err", err)
+		c.log.WarnContext(ctx, "ack command", "command", string(name), "err", err)
 	}
 	return nil
 }
