@@ -12,13 +12,8 @@ RabbitMQ and consumes commands. Single owner of live state (ADR 0005). No UI, no
 
 Go, standard library only; no web framework (NFR-16). Health endpoint on port 8081 (stdlib `net/http`).
 RabbitMQ client library is the only expected third-party dependency (decide in Phase 1).
-Docs (private companion repo `platform`, members only): [PRD](../platform/docs/PRD.md),
-[ARCHITECTURE](../platform/docs/ARCHITECTURE.md),
-ADRs [0002](../platform/docs/decisions/0002-server-side-simulation.md),
-[0004](../platform/docs/decisions/0004-rabbitmq-command-event-path.md),
-[0005](../platform/docs/decisions/0005-snapshot-ownership.md),
-[0006](../platform/docs/decisions/0006-sibling-clone-orchestration.md),
-[0010](../platform/docs/decisions/0010-contracts-in-platform.md).
+Docs (private companion repo `platform`, members only): `docs/PRD.md`,
+`docs/ARCHITECTURE.md`, ADRs 0002, 0004, 0005, 0006, 0010 (`docs/decisions`).
 
 ## Commands
 
@@ -68,7 +63,7 @@ output (NFR-06).
 
 ## Requirements
 
-Phase 1 unless noted. Full text in [PRD](../platform/docs/PRD.md).
+Phase 1 unless noted. Full text in `docs/PRD.md` in `platform`.
 
 - SIM-01 fixed 1 s simulated tick
 - SIM-02 runtime multiplier 1x to 60x, out of range rejected
