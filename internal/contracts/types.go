@@ -446,6 +446,7 @@ func (e ReadinessCheck) Valid() bool {
 
 // Defines values for ReasonKey.
 const (
+	ReasonKeyAuthUnavailable       ReasonKey = "auth_unavailable"
 	ReasonKeyBrokerUnavailable     ReasonKey = "broker_unavailable"
 	ReasonKeyDelayPastServiceEnd   ReasonKey = "delay_past_service_end"
 	ReasonKeyIncidentAlreadyActive ReasonKey = "incident_already_active"
@@ -453,11 +454,15 @@ const (
 	ReasonKeyInvalidRequest        ReasonKey = "invalid_request"
 	ReasonKeyNoUpcomingDeparture   ReasonKey = "no_upcoming_departure"
 	ReasonKeyNotFound              ReasonKey = "not_found"
+	ReasonKeyOrigin                ReasonKey = "origin"
+	ReasonKeyPermissionDenied      ReasonKey = "permission_denied"
 	ReasonKeyReplayMode            ReasonKey = "replay_mode"
 	ReasonKeySimulatorTimeout      ReasonKey = "simulator_timeout"
 	ReasonKeySpeedOutOfRange       ReasonKey = "speed_out_of_range"
 	ReasonKeyStateUnavailable      ReasonKey = "state_unavailable"
 	ReasonKeyTimeOutOfRange        ReasonKey = "time_out_of_range"
+	ReasonKeyTokenStale            ReasonKey = "token_stale"
+	ReasonKeyUnauthenticated       ReasonKey = "unauthenticated"
 	ReasonKeyUnknownFacility       ReasonKey = "unknown_facility"
 	ReasonKeyUnknownIncident       ReasonKey = "unknown_incident"
 	ReasonKeyUnknownTrain          ReasonKey = "unknown_train"
@@ -466,6 +471,8 @@ const (
 // Valid indicates whether the value is a known member of the ReasonKey enum.
 func (e ReasonKey) Valid() bool {
 	switch e {
+	case ReasonKeyAuthUnavailable:
+		return true
 	case ReasonKeyBrokerUnavailable:
 		return true
 	case ReasonKeyDelayPastServiceEnd:
@@ -480,6 +487,10 @@ func (e ReasonKey) Valid() bool {
 		return true
 	case ReasonKeyNotFound:
 		return true
+	case ReasonKeyOrigin:
+		return true
+	case ReasonKeyPermissionDenied:
+		return true
 	case ReasonKeyReplayMode:
 		return true
 	case ReasonKeySimulatorTimeout:
@@ -489,6 +500,10 @@ func (e ReasonKey) Valid() bool {
 	case ReasonKeyStateUnavailable:
 		return true
 	case ReasonKeyTimeOutOfRange:
+		return true
+	case ReasonKeyTokenStale:
+		return true
+	case ReasonKeyUnauthenticated:
 		return true
 	case ReasonKeyUnknownFacility:
 		return true
@@ -1311,6 +1326,9 @@ type StationIdPath = StationId
 // BadRequest defines model for BadRequest.
 type BadRequest = ErrorBody
 
+// Forbidden defines model for Forbidden.
+type Forbidden = ErrorBody
+
 // NotFound defines model for NotFound.
 type NotFound = ErrorBody
 
@@ -1325,6 +1343,9 @@ type StateUnavailable = ErrorBody
 
 // Timeout defines model for Timeout.
 type Timeout = ErrorBody
+
+// Unauthenticated defines model for Unauthenticated.
+type Unauthenticated = ErrorBody
 
 // Unavailable defines model for Unavailable.
 type Unavailable = ErrorBody
