@@ -7,7 +7,7 @@ Headless Go simulator for the MRT3D Sim station demo: it runs a seeded, simulate
 
 ![MRT3D Sim — simulated Bundaran HI station, 3D view](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/demo-light.gif)
 
-Simulation recording
+*Simulation recording: a train arrives, an escalator goes out of service, and the dashboard alert leads to it in 3D.*
 
 ## What it is
 
