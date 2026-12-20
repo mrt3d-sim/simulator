@@ -10,8 +10,9 @@ RabbitMQ and consumes commands. Single owner of live state (ADR 0005). No UI, no
 
 ## Stack
 
-Go, standard library only; no web framework (NFR-16). Health endpoint on port 8081 (stdlib `net/http`).
-RabbitMQ client library is the only expected third-party dependency.
+Go, standard library first; no web framework (NFR-16). Health endpoint on port 8081 (stdlib `net/http`).
+Third-party libraries: `amqp091-go` (RabbitMQ client), `oapi-codegen/runtime` (generated contract types), `jsonschema` and
+`yaml` (check messages against the contract). No others expected.
 Docs (private companion repo `platform`, members only): `docs/PRD.md`,
 `docs/ARCHITECTURE.md`, ADRs 0002, 0004, 0005, 0006, 0010 (`docs/decisions`).
 
