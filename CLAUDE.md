@@ -60,7 +60,8 @@ output (NFR-06).
 - All randomness derives from the logged seed (SIM-23).
 - Conventional Commits, one logical change per commit, no `Co-Authored-By`.
 - Run `bash ../platform/scripts/check-secrets.sh .` before every commit; push to `main`.
-- Public repo; no deploy, no hosting. `platform` stays a private companion repo (members only).
+- Actions in CI are pinned by commit SHA with a version comment.
+- Public repo. CI publishes the image of green `main` to GHCR; the hosted stack is in `platform/deploy` (ADR 0015). `platform` stays a private companion repo (members only).
 
 ## Requirements
 
@@ -98,6 +99,6 @@ Phase 1 unless noted. Full text in `docs/PRD.md` in `platform`.
 - SIM-30 real-time start in WIB by default, `clock.mode`, `return_to_realtime`
 
 NFRs: NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-07 incident propagation, NFR-08 control
-responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 public, no
-hosting, NFR-15 contract-first, NFR-16 one framework, Go in simulator and api, Rust in cms and auth, NFR-17 standalone
+responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 public,
+hosted, NFR-15 contract-first, NFR-16 one framework, Go in simulator and api, Rust in cms and auth, NFR-17 standalone
 repo with README, NFR-18 CI lint, tests and check-secrets.
