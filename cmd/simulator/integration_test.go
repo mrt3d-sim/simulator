@@ -23,15 +23,14 @@ import (
 	"github.com/mrt3d-sim/simulator/internal/testenv"
 )
 
-// Integration tests against a real broker: `docker compose up -d --wait rabbitmq` in ../platform
-// and AMQP_URL exported in the shell. Each test uses its own exchange and queue names, so a
-// running simulator never interferes.
+// Integration tests against a broker of their own, named by SIM_TEST_AMQP_URL; AMQP_URL of the shell does not count,
+// because it may be the one of the local stack.
 
 func brokerURL(t *testing.T) string {
 	t.Helper()
-	u := os.Getenv("AMQP_URL")
+	u := os.Getenv("SIM_TEST_AMQP_URL")
 	if u == "" {
-		t.Skip("AMQP_URL not set")
+		t.Skip("SIM_TEST_AMQP_URL not set")
 	}
 	return u
 }
@@ -101,8 +100,8 @@ func startSim(t *testing.T, extra map[string]string) *sim {
 		case <-time.After(10 * time.Second):
 			t.Error("simulator did not stop")
 		}
-		if strings.Contains(s.log.String(), s.url) {
-			t.Error("simulator log contains AMQP_URL")
+		if strings.Contains(s.url, "@") && strings.Contains(s.log.String(), s.url) { // without a login there is nothing to hide
+			t.Error("simulator log contains the broker login")
 		}
 		if c, err := amqp.Dial(s.url); err == nil {
 			if ch, err := c.Channel(); err == nil {
@@ -486,8 +485,12 @@ func TestNFR07_InjectVisibleFast(t *testing.T) {
 }
 
 func TestBrokerRestart(t *testing.T) {
-	if os.Getenv("SIM_TEST_BROKER_RESTART") != "1" {
-		t.Skip("set SIM_TEST_BROKER_RESTART=1 to restart the compose rabbitmq container")
+	container := os.Getenv("SIM_TEST_BROKER_RESTART")
+	if container == "" {
+		t.Skip("SIM_TEST_BROKER_RESTART not set")
+	}
+	if container == "1" { // the old switch; docker would take it as the start of an id
+		t.Fatal("SIM_TEST_BROKER_RESTART names the container of SIM_TEST_AMQP_URL")
 	}
 	s := startSim(t, nil)
 	c := dialClient(t, s, "delta")
@@ -498,13 +501,8 @@ func TestBrokerRestart(t *testing.T) {
 	}
 	last := seqOf(t, before[len(before)-1].body)
 
-	out, err := exec.Command("docker", "compose", "--project-directory", testenv.PlatformDir(t), "ps", "-q", "rabbitmq").Output()
-	id := strings.TrimSpace(string(out))
-	if err != nil || id == "" {
-		t.Fatalf("find rabbitmq container: %v %q", err, out)
-	}
-	t.Logf("restarting broker container %s after seq %d", id[:12], last)
-	if out, err := exec.Command("docker", "restart", id).CombinedOutput(); err != nil {
+	t.Logf("restarting broker container %s after seq %d", container, last)
+	if out, err := exec.Command("docker", "restart", container).CombinedOutput(); err != nil {
 		t.Fatalf("docker restart: %v: %s", err, out)
 	}
 	restarted := time.Now()

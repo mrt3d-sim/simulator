@@ -135,8 +135,8 @@ ESC-P2 outage (07:05 to 07:12) and crowded platforms with `alert.platform_crowde
 
 - Unit: `go test ./...` (contract schemas come from the private companion repo `platform`, members
   only, at `../platform`). With `SIM_REQUIRE_PLATFORM=1` a missing `../platform` fails instead of skipping.
-- Integration: `docker compose up -d --wait rabbitmq` in `../platform`, export the broker URL env
-  variable in your shell, then `go test -tags integration ./...`.
+- Integration: `go test -tags integration ./...` with `SIM_TEST_AMQP_URL` set to a RabbitMQ of its own, never the
+  local stack ([SETUP.md](SETUP.md)); without it the broker tests skip.
 - Coverage gate (CI): at least 70 % on `internal/world`.
 - Contract types are generated: `bash scripts/gen-contracts.sh`; `bash scripts/check-contracts-drift.sh`
   fails if the generated file differs.

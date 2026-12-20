@@ -19,7 +19,7 @@ Docs (private companion repo `platform`, members only): `docs/PRD.md`,
 
 - `go build ./...` build
 - `go test ./...` unit tests (`SIM_REQUIRE_PLATFORM=1` fails instead of skipping without `../platform`)
-- `go test -tags integration ./...` broker tests; `docker compose up -d --wait rabbitmq` in `../platform`, `AMQP_URL` exported in the shell
+- `go test -tags integration ./...` broker tests; skip without `SIM_TEST_AMQP_URL`, a RabbitMQ of their own, never the local stack (SETUP.md)
 - `go test -coverprofile=coverage.out ./internal/world/ && go tool cover -func=coverage.out | tail -1` coverage gate, at least 70 %
 - `go vet ./... && gofmt -l .` lint
 - `go run ./cmd/simulator --seed 42` run against RabbitMQ, in real time (WIB); `--start HH:MM:SS` for a simulated run

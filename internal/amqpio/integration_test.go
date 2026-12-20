@@ -21,9 +21,9 @@ import (
 
 func brokerURL(t *testing.T) string {
 	t.Helper()
-	u := os.Getenv("AMQP_URL")
+	u := os.Getenv("SIM_TEST_AMQP_URL")
 	if u == "" {
-		t.Skip("AMQP_URL not set")
+		t.Skip("SIM_TEST_AMQP_URL not set")
 	}
 	return u
 }
@@ -131,7 +131,7 @@ func TestIntegrationPublishAndReply(t *testing.T) {
 func TestIntegrationAuthFailureRedacted(t *testing.T) {
 	u, err := url.Parse(brokerURL(t))
 	if err != nil {
-		t.Fatal("AMQP_URL does not parse")
+		t.Fatal("SIM_TEST_AMQP_URL does not parse")
 	}
 	pass := "wrong" + randHex()
 	bad := "amqp://guest:" + pass + "@" + u.Host + u.Path
