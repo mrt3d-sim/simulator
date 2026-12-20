@@ -156,4 +156,7 @@ counts) and the Wikipedia fleet page (trainset count). Everything else is labell
 ## Licence
 
 Code: MIT ([LICENSE](LICENSE)). Docs and Markdown: CC BY 4.0 ([LICENSE-docs](LICENSE-docs)). Go module
-dependencies (see `go.mod`) keep their own licences. Public repo; no deploy, no hosting.
+dependencies (see `go.mod`) keep their own licences.
+
+Public repo. The service can be hosted: CI publishes the image of each green commit on `main` as
+`ghcr.io/mrt3d-sim/simulator` (linux/amd64, tags `main` and the full commit SHA).
