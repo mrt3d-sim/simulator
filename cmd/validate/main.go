@@ -29,7 +29,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dir := fs.String("contracts", defaultContracts(), "contracts directory (env CONTRACTS_DIR)")
 	fs.Usage = func() { fmt.Fprintln(stderr, "usage: validate [--contracts DIR] FILE.ndjson") }
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {

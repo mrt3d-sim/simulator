@@ -109,7 +109,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	err := fs.Parse(args)
 	o.stdout, o.record, o.fast, o.script = *stdoutB, *recordS, *fastB, *scriptS
 	if err != nil {
-		return o, usageError{err.Error()}
+		return o, err
 	}
 	if fs.NArg() > 0 {
 		return o, usagef("unexpected argument %q", fs.Arg(0))
@@ -212,9 +212,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	log := logging.New(logs)
 	if err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			log.Error("invalid configuration", "err", err)
+		if errors.Is(err, flag.ErrHelp) {
+			return exitSuccess
 		}
+		log.Error("invalid configuration", "err", err)
 		return exitUsage
 	}
 	if o.mode() == "amqp" {

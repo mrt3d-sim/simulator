@@ -520,6 +520,13 @@ func TestFastStartAtDayEndIsUsageError(t *testing.T) {
 	}
 }
 
+func TestHelp(t *testing.T) {
+	code, stdout, stderr := runArgs(t, nil, "--help")
+	if code != exitSuccess || !strings.Contains(stderr, "-multiplier") || stdout != "" {
+		t.Errorf("exit %d stdout %q stderr %q, want %d and only the flags on stderr", code, stdout, stderr, exitSuccess)
+	}
+}
+
 var modeRE = regexp.MustCompile(`"mode":"([a-z]+)"`)
 
 func clockModes(ndjson string) map[string]bool {

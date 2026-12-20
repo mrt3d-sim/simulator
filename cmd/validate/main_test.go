@@ -51,4 +51,8 @@ func TestValidateUsage(t *testing.T) {
 	if code := run(nil, &out, &errb); code != 2 {
 		t.Fatalf("code=%d", code)
 	}
+	errb.Reset()
+	if code := run([]string{"--help"}, &out, &errb); code != 0 || !strings.Contains(errb.String(), "usage: validate") {
+		t.Fatalf("--help: code=%d stderr=%q", code, errb.String())
+	}
 }
