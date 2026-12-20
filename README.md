@@ -29,8 +29,8 @@ go run ./cmd/simulator --stdout --start 07:00:00 --until 07:05:00 --fast   # 5 s
 go run ./cmd/simulator --record events.ndjson --start 07:00:00 --until 07:05:00 --fast   # same, to a file
 ```
 
-Full stack (simulator, RabbitMQ, api, viewer, dashboard): `make up` in the private companion repo
-`platform` (members only).
+Full stack (simulator, RabbitMQ, PostgreSQL, API, `auth`, `cms`, viewer, dashboard, API docs and landing page): `make up`
+in the private companion repo `platform` (members only).
 
 ## How it fits
 
@@ -39,8 +39,8 @@ simulator  --events-->  RabbitMQ (exchange, routing keys delta / snapshot)  --> 
 simulator  <-commands-  RabbitMQ (command queue, request-reply ack / reject)  <--  api
 ```
 
-The simulator is the single owner of live state (ADR 0005), so the 3D viewer and the 2D dashboard
-agree by construction. It has no UI and no public API; only a health endpoint (`/healthz`).
+Only the simulator owns live state, so the 3D viewer and the 2D dashboard always show the same
+thing. The simulator has no UI and no public API; only a health endpoint (`/healthz`).
 Messages are defined contract-first (AsyncAPI + OpenAPI) in the private companion repo `platform`
 (members only), cloned as `../platform` for validation and tests.
 
@@ -77,18 +77,19 @@ Every `clock` carries `mode`:
 
 - `realtime` (default without `--start`): `sim_time` is the host's current time in WIB (fixed UTC+7,
   whatever the host timezone), 1x, ticks on the wall second, day type from the date (Saturday and Sunday
-  `weekend_holiday`; public holidays run their weekday's timetable, `assumption` until a holiday list
-  exists).
+  `weekend_holiday`). Public holidays use the timetable of their weekday; this is an `assumption` until a
+  holiday list exists.
 - `simulated`: entered by `--start`, `--fast`, or from real time by `pause`, `jump`, `set_day_type`,
   `reset` or a `set_speed` above 1. Only `return_to_realtime` goes back: current WIB time, 1x, unpaused,
   seed kept, incidents and alerts cleared.
 - `recording`: everything written by `--record`, also after script commands. Recordings and `--fast` runs
   never read the wall clock, so they stay deterministic and reject `return_to_realtime`.
 
-Before 05:00:00 and after the last train the station is closed: no trains, no `next_departure`. Real time
-rolls over midnight into the new day type. Over midnight, and when the world is more than 5 s off the wall
-clock (laptop sleep, stall, clock change), it is rebuilt at the current time: a delta, then a snapshot;
-active incidents and alerts end.
+Before 05:00:00 and after the last train the station is closed: no trains, no `next_departure`.
+
+Real time continues over midnight into the new day type. The simulator rebuilds the world at the current
+time in two cases: at midnight, and when the world is more than 5 s off the wall clock (laptop sleep, stall,
+clock change). It sends a delta, then a snapshot; active incidents and alerts end.
 
 ## Requirements owned
 
@@ -111,9 +112,9 @@ crowd alerts.
   incidents and alerts end with `cleared_at`; pause state and multiplier are kept.
 - End of day: a simulated world auto-pauses at 23:59:59; real time continues into the next day.
 - Commands take effect immediately, between ticks, as their own delta; the ack carries that delta's `seq`.
-- A rebuild command (`jump`, `reset`, `set_day_type`, `return_to_realtime` from a demo mode) is followed at once by a snapshot with the same
-  `seq` (the cadence restarts from it): a delta cannot replace `recent_departures`, so consumers resync
-  from that snapshot. The rebuild delta never re-emits departures.
+- After a rebuild command (`jump`, `reset`, `set_day_type`, `return_to_realtime` from a demo mode) a snapshot
+  with the same `seq` follows at once, and the cadence restarts from it. A delta cannot replace
+  `recent_departures`, so consumers resync from that snapshot. The rebuild delta never repeats departures.
 - An unknown command name has no valid reply in the contract; it is logged and dropped.
 
 ## Fixture (PLAT-06)
@@ -139,7 +140,7 @@ ESC-P2 outage (07:05 to 07:12) and crowded platforms with `alert.platform_crowde
   local stack ([SETUP.md](SETUP.md)); without it the broker tests skip.
 - Coverage gate (CI): at least 70 % on `internal/world`.
 - Contract types are generated: `bash scripts/gen-contracts.sh`; `bash scripts/check-contracts-drift.sh`
-  fails if the generated file differs.
+  fails if the generated file differs. Both need `../platform`.
 
 ## Data sources
 

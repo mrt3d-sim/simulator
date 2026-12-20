@@ -7,7 +7,7 @@ No access to `platform`? The README's Run it steps are enough.
 Full-stack setup: `docs/SETUP-MACBOOK.md` in the private companion repo `platform` (members only). This file covers this repo alone.
 
 1. Install Homebrew, then `brew install go gh git` (Go 1.27.5 or newer, see `go.mod`).
-2. Clone: `mkdir -p ~/code/mrt3d-sim && cd ~/code/mrt3d-sim && gh repo clone mrt3d-sim/simulator`.
+2. Clone: `mkdir -p ~/code/mrt3d-sim && cd ~/code/mrt3d-sim && git clone https://github.com/mrt3d-sim/simulator`.
    Optional, members only: `gh repo clone mrt3d-sim/platform` next to it.
 3. `.env.example` lists the environment variable names. Nothing loads a `.env` file: export the
    variables you need in your shell (never commit values).
