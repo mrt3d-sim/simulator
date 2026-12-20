@@ -456,6 +456,7 @@ const (
 	ReasonKeyNotFound              ReasonKey = "not_found"
 	ReasonKeyOrigin                ReasonKey = "origin"
 	ReasonKeyPermissionDenied      ReasonKey = "permission_denied"
+	ReasonKeyRateLimited           ReasonKey = "rate_limited"
 	ReasonKeyReplayMode            ReasonKey = "replay_mode"
 	ReasonKeySimulatorTimeout      ReasonKey = "simulator_timeout"
 	ReasonKeySpeedOutOfRange       ReasonKey = "speed_out_of_range"
@@ -490,6 +491,8 @@ func (e ReasonKey) Valid() bool {
 	case ReasonKeyOrigin:
 		return true
 	case ReasonKeyPermissionDenied:
+		return true
+	case ReasonKeyRateLimited:
 		return true
 	case ReasonKeyReplayMode:
 		return true
@@ -1331,6 +1334,9 @@ type Forbidden = ErrorBody
 
 // NotFound defines model for NotFound.
 type NotFound = ErrorBody
+
+// RateLimited defines model for RateLimited.
+type RateLimited = ErrorBody
 
 // Rejected defines model for Rejected.
 type Rejected = ErrorBody
