@@ -1,6 +1,6 @@
 # simulator
 
-Go simulator for the MRT Jakarta 3D station demo. Concept/demo — not an official MRT Jakarta product. All operational data is simulated.
+Go simulator for a 3D simulation of an MRT Jakarta station. Concept/demo — not an official MRT Jakarta product. All operational data is simulated.
 
 ## Purpose
 
@@ -11,7 +11,7 @@ RabbitMQ and consumes commands. Single owner of live state (ADR 0005). No UI, no
 ## Stack
 
 Go, standard library only; no web framework (NFR-16). Health endpoint on port 8081 (stdlib `net/http`).
-RabbitMQ client library is the only expected third-party dependency (decide in Phase 1).
+RabbitMQ client library is the only expected third-party dependency.
 Docs (private companion repo `platform`, members only): `docs/PRD.md`,
 `docs/ARCHITECTURE.md`, ADRs 0002, 0004, 0005, 0006, 0010 (`docs/decisions`).
 
