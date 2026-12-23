@@ -4,9 +4,9 @@ Headless Go simulator for the MRT3D Sim station demo: it runs a seeded, simulate
 
 > **Concept/demo — not an official MRT Jakarta product. All operational data is simulated.**
 
-![A train comes in beside the platform; then, seen from the platform, its doors stand open and people walk by](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/train.gif)
+![A train comes in beside the platform; then, seen from the platform, its doors stand open and people walk by; sped up 3x](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/train.gif)
 
-*Simulation recording, shown by the 3D viewer: a train arrives, then the view from the platform with its doors open. This program decides when.*
+*Simulation recording, shown by the 3D viewer and sped up 3x: a train arrives, then the view from the platform with its doors open. This program decides when.*
 
 See it live: <https://mrt3d.didapatria.com>. Watching needs no account.
 
