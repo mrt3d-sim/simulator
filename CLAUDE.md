@@ -59,7 +59,8 @@ output (NFR-06).
 - Go in `simulator` and `api`; Rust in `cms` and `auth`; neither in frontend repos. One framework: none (stdlib).
 - All randomness derives from the logged seed (SIM-23).
 - Conventional Commits, one logical change per commit, no `Co-Authored-By`.
-- Run `bash ../platform/scripts/check-secrets.sh .` before every commit; push to `main`.
+- Changes reach `main` by a pull request (owner, 2026-12-24), which replaces "push to `main`" in older rules: one branch per topic; `gh pr create --assignee @me` with what, why, evidence and before/after; an independent reviewer agent comments and its findings are mended; with green CI a merge commit, then the branch is deleted. Small useful PRs, never a force-push; on conflicts merge `main` into the branch.
+- Run `bash ../platform/scripts/check-secrets.sh .` before every commit.
 - Actions in CI are pinned by commit SHA with a version comment.
 - Public repo. CI publishes the image of green `main` to GHCR; the hosted stack is in `platform/deploy` (ADR 0015). `platform` stays a private companion repo (members only).
 
