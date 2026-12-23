@@ -8,6 +8,8 @@ Headless Go simulator for the MRT3D Sim station demo: it runs a seeded, simulate
 
 *Simulation recording: a train arrives, an escalator goes out of service, and the dashboard alert leads to it in 3D.*
 
+See it live: <https://mrt3d.didapatria.com>. Watching needs no account.
+
 ## What it is
 
 MRT3D Sim is a concept demo of a 3D simulation of an MRT Jakarta station (Bundaran HI).
@@ -15,7 +17,7 @@ This repo is its engine: a program with no screen that advances the station seco
 the public timetable in real Jakarta time (WIB) or as a sped-up demo from any time of day. It moves
 trains through the terminus, estimates platform crowding, tracks escalators and lifts, and raises alerts
 for incidents. It publishes what happens as `delta` and `snapshot` events and answers control commands
-(speed, pause, jump, day type, incidents). The 3D viewer and the 2D dashboard both show this one state;
+(speed, pause, jump, day type, incidents). The 3D viewer and the 2D dashboard both follow this one state;
 see the [MRT3D Sim organisation](https://github.com/mrt3d-sim) for the other repos.
 
 ## Run it
@@ -39,8 +41,8 @@ simulator  --events-->  RabbitMQ (exchange, routing keys delta / snapshot)  --> 
 simulator  <-commands-  RabbitMQ (command queue, request-reply ack / reject)  <--  api
 ```
 
-Only the simulator owns live state, so the 3D viewer and the 2D dashboard always show the same
-thing. The simulator has no UI and no public API; only a health endpoint (`/healthz`).
+Only the simulator owns live state, so the 3D viewer and the 2D dashboard show the same
+thing while both follow it. Each can also play the recording below in the browser instead, and then says so. The simulator has no UI and no public API; only a health endpoint (`/healthz`).
 Messages are defined contract-first (AsyncAPI + OpenAPI) in the private companion repo `platform`
 (members only), cloned as `../platform` for validation and tests.
 
@@ -120,7 +122,8 @@ crowd alerts.
 ## Fixture (PLAT-06)
 
 The shared fixture lives in the private companion repo `platform` (members only), cloned as
-`../platform`.
+`../platform`. The viewer and the dashboard have a copy and play it as their "peak-hour recording": the viewer opens on it when
+the station is quiet or closed.
 
 ```bash
 go run ./cmd/simulator --record ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson \
@@ -159,4 +162,5 @@ Code: MIT ([LICENSE](LICENSE)). Docs and Markdown: CC BY 4.0 ([LICENSE-docs](LIC
 dependencies (see `go.mod`) keep their own licences.
 
 Public repo. The service can be hosted: CI publishes the image of each green commit on `main` as
-`ghcr.io/mrt3d-sim/simulator` (linux/amd64, tags `main` and the full commit SHA).
+`ghcr.io/mrt3d-sim/simulator` (linux/amd64, tags `main` and the full commit SHA). A push to `main` takes about 3 minutes in CI
+(December 2026). Every push runs all of it, also one that changes only documents.
