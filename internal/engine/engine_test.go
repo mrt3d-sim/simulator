@@ -499,7 +499,7 @@ func TestFastStopsAtEndOfDay(t *testing.T) {
 // SIM-31: the api gets the past with every snapshot, also after a jump; a recording and --stdout never do.
 func TestSIM31_HistoryOnSnapshotsOnly(t *testing.T) {
 	for _, on := range []bool{true, false} {
-		h := startFake(t, "07:00:00", 1, Options{History: on})
+		h := startFake(t, "07:00:00", 1, Options{NoHistory: !on})
 		h.clk.Advance(t, 6*time.Second)
 		h.submit(t, cmdJSON("jump", `"time":"08:00:00"`))
 		events := h.sink.all()

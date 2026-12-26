@@ -274,7 +274,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	log.Info("start", startAttrs(o, w)...)
 	before := w.History()
-	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, Logger: log})
+	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, NoHistory: true, Logger: log})
 	runErr := eng.Run(ctx)
 	if runErr == nil && o.fast && ctx.Err() != nil && w.Now() < o.until {
 		runErr = fmt.Errorf("run interrupted at %s before --until %s", w.Now(), o.until)
@@ -324,7 +324,7 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 		"health_addr", ln.Addr().String())...)
 	conn := amqpio.NewConn(amqpURL, log)
 	pub := amqpio.NewPublisher(conn, exchange)
-	eng := engine.New(w, engine.RealClock{}, quietSink{pub}, engine.Options{Logger: log, History: true})
+	eng := engine.New(w, engine.RealClock{}, quietSink{pub}, engine.Options{Logger: log})
 
 	runCtx, cancel := context.WithCancel(ctx)
 	consumeDone := make(chan error, 1)
