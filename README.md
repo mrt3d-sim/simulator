@@ -4,7 +4,7 @@ Headless Go simulator for the MRT3D Sim station demo: it runs a seeded, simulate
 
 > **Concept/demo — not an official MRT Jakarta product. All operational data is simulated.**
 
-![A train comes in beside the platform; then, seen from the platform, it stops, its doors open and people walk by; sped up 3x](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/train.gif)
+![A train comes in beside the platform; then, seen from the platform, it stops, its doors open and people stand by them; sped up 3x](https://raw.githubusercontent.com/mrt3d-sim/viewer/main/docs/media/train.gif)
 
 *Simulation recording, shown by the 3D viewer and sped up 3x: a train comes in, stops and opens its doors. This program decides when.*
 
@@ -122,8 +122,7 @@ crowd alerts.
 ## Fixture (PLAT-06)
 
 The shared fixture lives in the private companion repo `platform` (members only), cloned as
-`../platform`. The viewer and the dashboard have a copy and play it as their "peak-hour recording": the viewer opens on it when
-the station is quiet or closed.
+`../platform`. The viewer and the dashboard have a copy and play it as their "peak-hour recording" when somebody asks for it.
 
 ```bash
 go run ./cmd/simulator --record ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson \
