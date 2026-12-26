@@ -303,6 +303,9 @@ func TestSIM21_SnapshotsEvery5s(t *testing.T) {
 				if err := v.Event(r.body); err != nil {
 					t.Fatalf("snapshot invalid: %v", err)
 				}
+				if !bytes.Contains(r.body, []byte(`"history":{`)) {
+					t.Fatalf("no history for the api (SIM-31): %.200s", r.body)
+				}
 				if i == 0 {
 					continue
 				}

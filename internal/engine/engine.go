@@ -51,6 +51,9 @@ type Options struct {
 	Script []ScriptEntry
 	// Fast makes Run return once the world is paused (end of day), after a final snapshot.
 	Fast bool
+	// NoHistory leaves the last 110 minutes out of the snapshots (SIM-31), for --record and --stdout:
+	// their readers would load them with every one. No layer says so when the api does not get them.
+	NoHistory bool
 	// Logger receives accepted commands, sink errors and catch-up drops; nil discards.
 	Logger *slog.Logger
 }
@@ -359,6 +362,9 @@ func (e *Engine) logAccepted(ctx context.Context, ack *contracts.CommandAck, c c
 func (e *Engine) publishSnapshot() {
 	s := e.w.Snapshot()
 	s.EmittedAt = e.clk.Now().UTC()
+	if !e.opt.NoHistory {
+		s.History = new(e.w.History())
+	}
 	e.publish(KindSnapshot, s)
 }
 

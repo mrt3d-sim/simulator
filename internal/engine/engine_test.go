@@ -496,6 +496,29 @@ func TestFastStopsAtEndOfDay(t *testing.T) {
 	}
 }
 
+// SIM-31: the api gets the past with every snapshot, also after a jump; a recording and --stdout never do.
+func TestSIM31_HistoryOnSnapshotsOnly(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		h := startFake(t, "07:00:00", 1, Options{NoHistory: !on})
+		h.clk.Advance(t, 6*time.Second)
+		h.submit(t, cmdJSON("jump", `"time":"08:00:00"`))
+		events := h.sink.all()
+		assertValid(t, events)
+		if n := len(h.sink.of(KindSnapshot)); n != 3 {
+			t.Fatalf("%d snapshots, want the first, the one after 5 s and the one of the jump", n)
+		}
+		for _, e := range events {
+			var got struct{ History *contracts.History }
+			if err := json.Unmarshal(e.body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if has := got.History != nil; has != (on && e.kind == KindSnapshot) {
+				t.Fatalf("history %v, %s at %s: carried = %v", on, e.kind, head(t, e).SimTime, has)
+			}
+		}
+	}
+}
+
 func TestVirtualClockSnapshotEveryFifthTick(t *testing.T) {
 	sink := newMemSink()
 	eng := New(newWorld(t, "07:00:00", 1), NewVirtualClock(epoch), sink, Options{Until: mustT(t, "07:00:20"), Fast: true})

@@ -52,7 +52,7 @@ Messages are defined contract-first (AsyncAPI + OpenAPI) in the private companio
 |---|---|---|
 | RabbitMQ | `go run ./cmd/simulator` | needs the broker URL env variable below |
 | Stdout | `--stdout` | NDJSON events on stdout, no RabbitMQ (SIM-24) |
-| Record | `--record FILE` | NDJSON events written to FILE (SIM-25) |
+| Record | `--record FILE` | NDJSON events written to FILE (SIM-25), and the 110 minutes before them to `<FILE without its ending>.history.json` (SIM-31) |
 
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
@@ -95,7 +95,7 @@ clock change). It sends a delta, then a snapshot; active incidents and alerts en
 
 ## Requirements owned
 
-SIM-01 to SIM-26 and SIM-30 (Phase 1). SIM-27 to SIM-29 (multi-station, train identity, line mode) come in later
+SIM-01 to SIM-26, SIM-30 and SIM-31 (Phase 1). SIM-27 to SIM-29 (multi-station, train identity, line mode) come in later
 phases. Tests are named by ID, for example `TestSIM06_...`.
 
 ## Assumptions
@@ -118,6 +118,12 @@ crowd alerts.
   with the same `seq` follows at once, and the cadence restarts from it. A delta cannot replace
   `recent_departures`, so consumers resync from that snapshot. The rebuild delta never repeats departures.
 - An unknown command name has no valid reply in the contract; it is logged and dropped.
+- History (SIM-31): every `snapshot` on RabbitMQ also carries the last 110 simulated minutes, as a client that had
+  followed the stream would have counted them: the occupancy of each platform side every 15 s, the stops of the trains
+  and the incidents that ended. A rebuild simulates the day from 05:00:00 anyway, so it is complete after a start, a
+  jump and a reset. Between midnight and 01:50 it reaches into the evening before: the one the simulator lived through
+  or, after a restart in the night, that evening simulated again, without the incidents somebody had set. Events of
+  `--stdout` and `--record` do not carry it. It takes 2 to 4 KB and well under a millisecond, every 5 s.
 
 ## Fixture (PLAT-06)
 
@@ -133,6 +139,7 @@ go run ./cmd/validate ../platform/contracts/fixtures/bhi-weekday-am-peak.ndjson
 
 Same seed, day type and commands give identical output (NFR-06). The run to 07:50:00 covers the
 ESC-P2 outage (07:05 to 07:12) and crowded platforms with `alert.platform_crowded` raised and cleared.
+`bhi-weekday-am-peak.history.json`, written beside it, is what a chart shows of the time before 06:55:00.
 
 ## Testing
 
