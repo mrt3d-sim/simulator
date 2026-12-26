@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrt3d-sim/simulator/internal/contracts"
 	"github.com/mrt3d-sim/simulator/internal/engine"
 	"github.com/mrt3d-sim/simulator/internal/schema"
 	"github.com/mrt3d-sim/simulator/internal/testenv"
@@ -104,6 +106,40 @@ func TestSIM25_RecordFile(t *testing.T) {
 	d, _, first := validateLines(t, string(b))
 	if d != 10 || !strings.Contains(first, `"type":"snapshot"`) {
 		t.Fatalf("deltas %d first %.60s", d, first)
+	}
+}
+
+// The time before the recording lies beside it, up to its first message, and not in it.
+func TestSIM31_HistoryBesideRecording(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.ndjson")
+	if code, _, stderr := runArgs(t, nil, "--record", path, "--fast", "--start", "07:20:00", "--until", "07:20:10"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	recording, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(strings.TrimSuffix(path, ".ndjson") + ".history.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first contracts.Snapshot
+	line, _, _ := strings.Cut(string(recording), "\n")
+	if err := errors.Join(json.Unmarshal([]byte(line), &first), json.Unmarshal(b, &first.History)); err != nil {
+		t.Fatal(err)
+	}
+	withHistory, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateLines(t, string(withHistory))
+	if bytes.Contains(recording, []byte(`"history"`)) || first.History.From != "05:30:00" || len(first.History.Stops) == 0 {
+		t.Fatalf("history from %s with %d stops; in the recording: %v", first.History.From, len(first.History.Stops), bytes.Contains(recording, []byte(`"history"`)))
+	}
+	for k, p := range first.History.Platforms {
+		if now := math.Round(float64(first.Platforms[k].Occupancy) * 100); float64(p.OccupancyPct[len(p.OccupancyPct)-1]) != now {
+			t.Fatalf("track %d: history ends with %d %%, the recording begins with %v %%", p.Track, p.OccupancyPct[len(p.OccupancyPct)-1], now)
+		}
 	}
 }
 

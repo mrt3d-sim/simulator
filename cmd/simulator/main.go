@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -271,6 +273,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		clk = engine.NewVirtualClock(time.Now())
 	}
 	log.Info("start", startAttrs(o, w)...)
+	before := w.History()
 	eng := engine.New(w, clk, sink, engine.Options{Until: o.until, Script: script, Fast: o.fast, Logger: log})
 	runErr := eng.Run(ctx)
 	if runErr == nil && o.fast && ctx.Err() != nil && w.Now() < o.until {
@@ -284,6 +287,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			rec.Abort()
 		} else if err := rec.Commit(); err != nil {
 			runErr = err
+		} else {
+			runErr = writeHistory(o.record, before)
 		}
 	}
 	if runErr != nil {
@@ -319,7 +324,7 @@ func runAMQP(ctx context.Context, o options, amqpURL string, getenv func(string)
 		"health_addr", ln.Addr().String())...)
 	conn := amqpio.NewConn(amqpURL, log)
 	pub := amqpio.NewPublisher(conn, exchange)
-	eng := engine.New(w, engine.RealClock{}, quietSink{pub}, engine.Options{Logger: log})
+	eng := engine.New(w, engine.RealClock{}, quietSink{pub}, engine.Options{Logger: log, History: true})
 
 	runCtx, cancel := context.WithCancel(ctx)
 	consumeDone := make(chan error, 1)
@@ -442,4 +447,23 @@ func (r *atomicRecord) Commit() error {
 func (r *atomicRecord) Abort() {
 	_ = r.f.Close()
 	_ = os.Remove(r.f.Name())
+}
+
+// writeHistory puts the time before a recording beside it, as <name>.history.json (SIM-31): in the
+// recording itself every reader would load it again with every snapshot.
+func writeHistory(record string, h contracts.History) error {
+	path := strings.TrimSuffix(record, filepath.Ext(record)) + ".history.json"
+	b, err := json.Marshal(h)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+	f, err := createRecord(path)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Abort()
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return f.Commit()
 }
