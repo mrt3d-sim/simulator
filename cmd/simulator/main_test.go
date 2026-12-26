@@ -112,7 +112,7 @@ func TestSIM25_RecordFile(t *testing.T) {
 // The time before the recording lies beside it, up to its first message, and not in it.
 func TestSIM31_HistoryBesideRecording(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.ndjson")
-	if code, _, stderr := runArgs(t, nil, "--record", path, "--fast", "--start", "07:20:00", "--until", "07:20:10"); code != 0 {
+	if code, _, stderr := runArgs(t, nil, "--record", path, "--fast", "--start", "07:20:00", "--until", "07:20:20"); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	recording, err := os.ReadFile(path)

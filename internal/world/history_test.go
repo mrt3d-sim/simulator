@@ -261,6 +261,18 @@ func TestSIM31_HistoryOverMidnight(t *testing.T) {
 	assertHistory(t, late, seen.history())
 }
 
+// An incident that is active when somebody returns to real time stays in the day that is left.
+func TestSIM31_HistoryAfterReturnToRealtime(t *testing.T) {
+	w := modeWorld(t, contracts.Realtime, &wall{at(t, "2026-12-18T01:00:00Z")}) // 08:00 WIB
+	want := w.History()
+	for _, cmd := range []string{`"command":"jump","time":"07:20:07"`, outageP2, `"command":"return_to_realtime"`} {
+		mustAck(t, w, cmd)
+	}
+	if got := w.History(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("back in real time\n got %s\nwant %s", dump(t, got), dump(t, want))
+	}
+}
+
 // A host that slept from the last second of a day on wakes up in a day of its own.
 func TestSIM31_HistoryAfterSleep(t *testing.T) {
 	clk := &wall{at(t, "2026-12-17T16:59:59Z")}
