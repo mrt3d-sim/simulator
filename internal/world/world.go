@@ -70,6 +70,8 @@ type World struct {
 	incSeq   int // incident id counter for the process life; only accepted injects advance it
 
 	delayRun map[string]int // active train_delay incident id -> run index
+
+	past past
 }
 
 // state is the rendered, contract-level view at one simulated second. Slices are never
@@ -142,6 +144,7 @@ func wallTime(now time.Time) (simtime.T, contracts.DayType) {
 // target before DayStart is the closed station at that time.
 // seq is untouched.
 func (w *World) rebuild(target simtime.T) {
+	w.past = w.dayBefore(target)
 	w.rng = rand.New(rand.NewPCG(uint64(w.clock.Seed), rngStream))
 	sched := timetable.Build(w.p.Timetables[w.clock.DayType], w.p.A, w.rng)
 	w.runs = make([]run, len(sched))
@@ -180,6 +183,7 @@ func (w *World) advance(t simtime.T) {
 		w.stepDemand(t, spawnedFrom)
 	}
 	w.cur = w.render(t, deps)
+	w.sample(t)
 }
 
 func (w *World) render(t simtime.T, deps []contracts.Departure) state {
@@ -221,7 +225,9 @@ func (w *World) Step() contracts.Delta {
 		w.advance(prev.time + 1)
 	}
 	w.seq++
-	return diff(prev, w.cur, w.seq)
+	d := diff(prev, w.cur, w.seq)
+	w.keepEnded(d)
+	return d
 }
 
 // commandDelta re-renders the current second after a command changed the world and returns
@@ -236,7 +242,9 @@ func (w *World) editDelta(edit func(*state)) contracts.Delta {
 		edit(&w.cur)
 	}
 	w.cur = w.render(prev.time, nil)
-	return w.emitCommandDelta(prev)
+	d := w.emitCommandDelta(prev)
+	w.keepEnded(d)
+	return d
 }
 
 // rebuildDelta rebuilds the world at target for the current clock and returns the delta from
@@ -254,8 +262,13 @@ func (w *World) rebuildDelta(target simtime.T) contracts.Delta {
 // the delta. It is the real-time step over midnight and after a gap (host sleep, dropped backlog).
 func (w *World) Resync() contracts.Delta {
 	t, d := wallTime(w.p.WallClock())
+	lived := w.livedDay()
 	w.clock = contracts.Clock{DayType: d, Multiplier: minMultiplier, Seed: w.clock.Seed, Mode: modes[contracts.Realtime]}
-	return w.rebuildDelta(t)
+	delta := w.rebuildDelta(t)
+	if lived {
+		w.keepEnded(delta)
+	}
+	return delta
 }
 
 // Realtime reports whether the clock follows the wall clock.

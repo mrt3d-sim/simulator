@@ -954,6 +954,19 @@ type Health struct {
 // HealthStatus defines model for Health.Status.
 type HealthStatus string
 
+// History What happened in the 110 minutes of simulated time up to this snapshot, the longest past that a chart shows: what a client would have counted, had it followed the stream all that time. Outside operating hours the numbers are 0.
+type History struct {
+	// From Time of the first number of `occupancy_pct`. What came before it is not known.
+	From SimTime `json:"from"`
+
+	// Incidents Incidents that ended in that time, with `cleared_at`. The active ones are in the snapshot.
+	Incidents []Incident        `json:"incidents"`
+	Platforms []PlatformHistory `json:"platforms"`
+
+	// Stops Trains that left in that time, in the order of the timetable, and those at the platform now.
+	Stops []Stop `json:"stops"`
+}
+
 // Incident defines model for Incident.
 type Incident struct {
 	// ClearedAt Simulated clock time `HH:MM:SS`.
@@ -1065,6 +1078,15 @@ type Platform struct {
 
 	// Waiting Simulated passengers waiting on this side of the platform.
 	Waiting int `json:"waiting"`
+}
+
+// PlatformHistory defines model for PlatformHistory.
+type PlatformHistory struct {
+	// OccupancyPct `occupancy` of this side in whole percent, one number for every 15 s of simulated time (at :00, :15, :30 and :45): the first at `from`, the last at or just before `sim_time`.
+	OccupancyPct []int `json:"occupancy_pct"`
+
+	// Track Platform track number (SIM-09).
+	Track Track `json:"track"`
 }
 
 // Readiness defines model for Readiness.
@@ -1206,6 +1228,9 @@ type Snapshot struct {
 	EmittedAt  time.Time       `json:"emitted_at"`
 	Facilities []FacilityState `json:"facilities"`
 
+	// History Never on the WebSocket stream. The simulator sends it to the api with every snapshot; a client asks for it with `GET /api/v1/state?history=true`. Absent from producers older than contract 0.5.0.
+	History *History `json:"history,omitempty"`
+
 	// Incidents Active incidents.
 	Incidents []Incident `json:"incidents"`
 	Platforms []Platform `json:"platforms"`
@@ -1244,6 +1269,24 @@ type StationId = string
 // StationList defines model for StationList.
 type StationList struct {
 	Stations []Station `json:"stations"`
+}
+
+// Stop One stop of a train, from the opening of its doors to its departure.
+type Stop struct {
+	// Actual Departure as it was; absent while the train is at the platform.
+	Actual *SimTime `json:"actual,omitempty"`
+
+	// Arrived Simulated clock time `HH:MM:SS`.
+	Arrived SimTime `json:"arrived"`
+
+	// Scheduled Departure in the timetable.
+	Scheduled SimTime `json:"scheduled"`
+
+	// Track Platform track number (SIM-09).
+	Track Track `json:"track"`
+
+	// TrainId Simulated trainset id TS-01 to TS-16 (SIM-10).
+	TrainId TrainId `json:"train_id"`
 }
 
 // Timetable defines model for Timetable.
@@ -1317,6 +1360,9 @@ type TrainState string
 // DayTypeQuery Simulated day type (SIM-05).
 type DayTypeQuery = DayType
 
+// HistoryQuery defines model for HistoryQuery.
+type HistoryQuery = bool
+
 // IncidentIdPath defines model for IncidentIdPath.
 type IncidentIdPath = string
 
@@ -1360,6 +1406,12 @@ type Unavailable = ErrorBody
 type ListAlertHistoryParams struct {
 	// Limit Maximum number of events returned
 	Limit *LimitQuery `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetStateParams defines parameters for GetState.
+type GetStateParams struct {
+	// History Also send `history`
+	History *HistoryQuery `form:"history,omitempty" json:"history,omitempty"`
 }
 
 // GetTimetableParams defines parameters for GetTimetable.
