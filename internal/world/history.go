@@ -56,7 +56,9 @@ func (w *World) dayBefore(target simtime.T) past {
 		}
 	}
 	for _, e := range eve.past.ended {
-		p.ended = append(p.ended, ended{e.in, e.at - day})
+		if e.at >= day-historyS {
+			p.ended = append(p.ended, ended{e.in, e.at - day})
+		}
 	}
 	return p
 }

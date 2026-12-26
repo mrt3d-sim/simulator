@@ -234,8 +234,10 @@ func TestSIM31_HistoryOverMidnight(t *testing.T) {
 	w := modeWorld(t, contracts.Realtime, clk)
 	c := watch(w)
 	runWatched(t, w, c, simtime.DayEnd, 5000, map[string]string{
+		"12:00:00": outageP2,
+		"12:10:00": `"command":"clear_incident","incident_id":"inc-0001"`,
 		"22:20:00": outageP2,
-		"22:40:10": `"command":"clear_incident","incident_id":"inc-0001"`,
+		"22:40:10": `"command":"clear_incident","incident_id":"inc-0002"`,
 		"23:10:00": outageP2,
 	})
 	clk.t = at(t, midnight)
@@ -243,6 +245,9 @@ func TestSIM31_HistoryOverMidnight(t *testing.T) {
 	assertHistory(t, w, c.history())
 	if h := w.History(); h.From != "22:10:00" || len(h.Stops) == 0 || len(h.Incidents) != 2 || *h.Incidents[1].ClearedAt != "00:00:00" {
 		t.Fatalf("the evening before is not in the history at midnight: %s", dump(t, h))
+	}
+	if n := len(w.past.ended); n != 2 {
+		t.Fatalf("%d ended incidents remembered at midnight, want the two that a chart can still show", n)
 	}
 	runWatched(t, w, c, mustT(t, "01:55:00"), 400, nil)
 	if h := w.History(); len(h.Stops) != 0 || len(h.Incidents) != 0 {
