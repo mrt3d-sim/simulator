@@ -98,6 +98,7 @@ Phase 1 unless noted. Full text in `docs/PRD.md` in `platform`.
 - SIM-28 train identity across stations (Phase 2)
 - SIM-29 line mode, 13 stations (Phase 3)
 - SIM-30 real-time start in WIB by default, `clock.mode`, `return_to_realtime`
+- SIM-31 the last 110 minutes with every snapshot (`history`), also after a start, a jump and midnight
 
 NFRs: NFR-05 snapshot cadence, NFR-06 seed determinism, NFR-07 incident propagation, NFR-08 control
 responsiveness (reply within budget), NFR-12 data provenance, NFR-13 no credentials, NFR-14 public,
